@@ -6,6 +6,7 @@ const UI := preload("res://scripts/ui.gd")
 const Api := preload("res://scripts/api.gd")
 const Desk := preload("res://scripts/desk.gd")
 const Title := preload("res://scripts/title.gd")
+const Career := preload("res://scripts/career.gd")
 
 const CASH_SAVE_DELAY := 2.0  # save shortly after earning, batching quick tickets
 
@@ -16,10 +17,12 @@ var news: PanelContainer
 var sfx: Node
 var summary: PanelContainer
 var _summary_text: Label
+var _promo_text: Label
 var _news_corner: MarginContainer
 
 # Career (persisted). coins = career cash; that's what the leaderboard ranks.
-var career := {"coins": 0, "shifts": 0, "solved": 0, "best": 0}
+# rank = index into Career.RANKS (Day 21), earned at the end-of-shift promotion review.
+var career := {"coins": 0, "shifts": 0, "solved": 0, "best": 0, "rank": 0}
 var playtime := 0.0
 var _logged_in := false
 var _save_seq := 0  # bumps on every save; newest copy (server vs browser) wins on load
@@ -149,6 +152,7 @@ func start_shift() -> void:
 	title.visible = false
 	summary.visible = false
 	_news_corner.visible = false  # it sat over the ticket on phones; V still opens What's new
+	desk.pay_mult = Career.pay_mult(int(career.rank))
 	desk.start()
 	track("shift_start", {"mode": "member" if _logged_in else "guest"})
 
@@ -165,6 +169,14 @@ func _on_shift_ended(stats: Dictionary) -> void:
 	# Wrong answers also count as tickets worked (correct ones were counted as they paid out).
 	career.solved += int(stats.solved) - int(stats.correct)
 	career.best = maxi(int(career.best), int(stats.cash))
+	var review := Career.review(int(career.rank), int(career.solved), stats)
+	career.rank = review.rank
+	_promo_text.text = review.text
+	_promo_text.add_theme_color_override("font_color", UI.GOOD if review.promoted else UI.MUTED)
+	_promo_text.add_theme_font_size_override("font_size", 20 if review.promoted else 15)
+	if review.promoted:
+		_sfx("promo")
+		track("promoted", {"rank": career.rank})
 	if _logged_in:
 		save_game()
 	var acc := 0 if int(stats.solved) == 0 else int(round(100.0 * stats.correct / stats.solved))
@@ -174,7 +186,7 @@ func _on_shift_ended(stats: Dictionary) -> void:
 		stats.reason, UI.money(stats.cash), stats.solved, stats.correct, acc, stats.breaches, stats.rep,
 		"\nAsked a senior: %d hint%s" % [hints, "" if hints == 1 else "s"] if hints > 0 else "",
 		"★".repeat(stars) + "☆".repeat(5 - stars), UI.money(career.coins),
-		"" if _logged_in else "\n(Guest: log in to save your career)"]
+		"" if _logged_in or _demo else "\n(Guest: log in to save your career)"]
 	summary.visible = true
 	_news_corner.visible = not _demo
 	track("shift_end", {"cash": stats.cash, "accuracy": acc})
@@ -184,12 +196,17 @@ func _on_logged_in(_username: String, save: Dictionary) -> void:
 	_logged_in = true
 	# The server may answer from a lagging replica; use the browser's copy if it's newer.
 	var local: Dictionary = api.load_local()
+	var server_rank: Variant = save.get("rank")  # kept: an older day build's local copy has no rank
 	var newer_locally := int(local.get("seq", -1)) > int(save.get("seq", 0))
 	if newer_locally:
 		save = local
 	_save_seq = int(save.get("seq", 0))
 	for k in career.keys():
 		career[k] = int(save.get(k, 0))
+	# Saves from before Day 21 have no rank: start at the rank their ticket count already covers.
+	# A rank in either copy wins (the higher one); only when neither has one is it set from tickets.
+	var ranks: Array = [save.get("rank"), server_rank].filter(func(v: Variant) -> bool: return v != null)
+	career.rank = Career.clamp_rank(int(ranks.max()) if not ranks.is_empty() else Career.from_tickets(int(career.solved)))
 	playtime = float(save.get("playtime", 0))
 	title.show_logged_in(api.username, career)
 	api.request_leaderboard()
@@ -216,6 +233,11 @@ func _notification(what: int) -> void:
 		save_game()
 
 
+func _sfx(id: String) -> void:
+	if sfx:
+		sfx.play(id)
+
+
 ## Analytics custom event to Umami and GA4 (no-op outside the browser or if a script is blocked).
 func track(event: String, data: Dictionary = {}) -> void:
 	if OS.has_feature("web"):
@@ -238,6 +260,7 @@ func _build_summary() -> void:
 	summary.add_child(v)
 	UI.label(v, "Shift report", 26, UI.ACCENT)
 	_summary_text = UI.wrap(UI.label(v, "", 17, UI.TEXT))
+	_promo_text = UI.wrap(UI.label(v, "", 15, UI.MUTED))  # the promotion review (career.gd)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	v.add_child(row)

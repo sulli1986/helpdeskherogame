@@ -6,6 +6,7 @@ signal guest_requested
 signal logout_requested
 
 const UI := preload("res://scripts/ui.gd")
+const Career := preload("res://scripts/career.gd")
 
 var _api: Node
 var _login_box: VBoxContainer
@@ -81,7 +82,8 @@ func _ready() -> void:
 	_career_box.visible = false
 	box.add_child(_career_box)
 	_welcome = UI.label(_career_box, "", 20, UI.TEXT)
-	_career = UI.label(_career_box, "", 14, UI.MUTED)
+	_career = UI.wrap(UI.label(_career_box, "", 14, UI.MUTED))
+	_career.custom_minimum_size = Vector2(340, 0)
 	var go := _button(_career_box, "Start shift  (Enter)")
 	go.custom_minimum_size = Vector2(0, 46)
 	go.add_theme_font_size_override("font_size", 20)
@@ -93,7 +95,7 @@ func _ready() -> void:
 	_status = UI.wrap(UI.label(box, "", 14, Color(1, 0.7, 0.6)))
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	var how := UI.wrap(UI.label(box, "How to play: open a ticket, read the evidence, pick the fix (tap it, or keys 1-4). Tools open in their own tabs beside the ticket: fix lockouts, access requests and MFA attacks on the Accounts tab, driver problems on the Remote Control tab, reported emails on the Mail Console tab, printers and internet outages on the Network Map tab, and new laptops on the Imaging Bench tab (T), then press Done (or Fixed) on the Ticket tab. The Messages tab (C) is where you ask the caller for details the ticket leaves out. The Client Wiki tab (W) has each client's notes, like who can approve access to their files. Stuck? Ask a Senior (H) for a hint, at a quarter of the pay each. Right answers pay more the faster you are. Wrong calls and SLA breaches cost reputation. M toggles sound.", 13, UI.MUTED))
+	var how := UI.wrap(UI.label(box, "How to play: open a ticket, read the evidence, pick the fix (tap it, or keys 1-4). Tools open in their own tabs beside the ticket: fix lockouts, access requests and MFA attacks on the Accounts tab, driver problems on the Remote Control tab, reported emails on the Mail Console tab, printers and internet outages on the Network Map tab, and new laptops on the Imaging Bench tab (T), then press Done (or Fixed) on the Ticket tab. The Messages tab (C) is where you ask the caller for details the ticket leaves out. The Client Wiki tab (W) has each client's notes, like who can approve access to their files. Every shift ends with a promotion review: work enough tickets, then have a good shift to climb from Trainee to Service Delivery Manager, with a pay rise each rank. Stuck? Ask a Senior (H) for a hint, at a quarter of the pay each. Right answers pay more the faster you are. Wrong calls and SLA breaches cost reputation. M toggles sound.", 13, UI.MUTED))
 	how.custom_minimum_size = Vector2(340, 0)
 
 	# Leaderboard
@@ -129,7 +131,8 @@ func show_logged_in(username: String, career: Dictionary) -> void:
 	_welcome.text = "Welcome back, %s" % username
 	_career.text = "Career: $%s  ·  %d shifts  ·  %d tickets  ·  best shift $%s" % [
 		UI.money(int(career.get("coins", 0))), int(career.get("shifts", 0)),
-		int(career.get("solved", 0)), UI.money(int(career.get("best", 0)))]
+		int(career.get("solved", 0)), UI.money(int(career.get("best", 0)))] \
+		+ "\n" + Career.progress_line(int(career.get("rank", 0)), int(career.get("solved", 0)))
 
 
 func show_leaderboard(rows: Array) -> void:
@@ -140,7 +143,7 @@ func show_leaderboard(rows: Array) -> void:
 	for i in rows.size():
 		var r: Dictionary = rows[i]
 		var name := str(r.get("username", "?"))
-		lines.append("%d. %s  $%s%s" % [i + 1, name, UI.money(int(r.get("coins", 0))), "  (you)" if name.to_lower() == _me.to_lower() and _me != "" else ""])
+		lines.append("%d. %s  $%s%s%s" % [i + 1, name, UI.money(int(r.get("coins", 0))), "" if r.get("rank") == null else "  " + Career.short(int(r.rank)), "  (you)" if name.to_lower() == _me.to_lower() and _me != "" else ""])
 	_board.text = "\n".join(lines)
 
 

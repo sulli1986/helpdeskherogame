@@ -63,6 +63,7 @@ var hints_asked := 0       # Ask a Senior: hints revealed this shift
 var spawn_scale := 1.0     # demo speeds up arrivals
 var clock_scale := 1.0     # demo runs the shift clock faster
 var first_kind := ""       # demo forces the first ticket's type
+var pay_mult := 1.0        # career rank bonus (career.gd), set by main before each shift
 var queue: Array = []      # open tickets (Dictionaries), each with "age" and "row"
 var current: Dictionary = {}
 var _answered := false
@@ -356,7 +357,7 @@ func _resolve(ok: bool, i: int) -> void:
 		var left_frac: float = clampf(1.0 - current.age / current.sla, 0.0, 1.0)
 		var share: float = STEP_PAY if current.has("steps") else 1.0
 		share *= 1.0 - HINT_COST * current.get("hints_used", 0)
-		pay = int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) / 10.0)) * 10
+		pay = int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) * pay_mult / 10.0)) * 10
 		cash += pay
 		if not more:
 			correct += 1

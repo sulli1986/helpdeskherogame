@@ -8,8 +8,9 @@ extends Node
 const END_AT := 27.0
 const READ_TIME := 2.4      # seconds "reading" a ticket before answering
 const RESULT_TIME := 1.8    # seconds showing the explanation
-const WRONG_AT := 17.0      # one deliberate wrong call after the feature (shows the penalty)
-const SEED := 1             # Day 20: Ironbridge Freight: a Finance laptop (32 GB) the supplier tagged as a shared PC
+const WRONG_AT := 99.0      # one deliberate wrong call after the feature (off on Day 21: the shift must earn a promotion)
+const SEED := 1             # Day 21: the last ticket of a good shift, then the promotion review
+const MENU_AT := 22.5       # Day 21: back to the title screen to show the new rank and the next one
 
 var main: Node
 var desk: Node
@@ -37,14 +38,19 @@ func start(m: Node) -> void:
 		pad.add_theme_constant_override("margin_top", 230)
 		pad.add_theme_constant_override("margin_bottom", 170)
 	main._news_corner.visible = false
+	main.title._me = "DemoTech"
 	main.title.show_leaderboard([
 		{"username": "TierOneTom", "coins": 48210}, {"username": "PatchTuesdayQueen", "coins": 39870},
-		{"username": "DNSdetective", "coins": 21540},
+		{"username": "DNSdetective", "coins": 21540, "rank": 3}, {"username": "DemoTech", "coins": 8730, "rank": 2},
 	])
+	# Day 21: 38 tickets on Analyst I's +5% pay. The lockout makes 39 and the shift's earlier wrong
+	# call (counted at shift end) makes 40: enough for Analyst II, and the shift passes the review.
+	main.career = {"coins": 8420, "shifts": 3, "solved": 38, "best": 2900, "rank": 1}
 
 	_timeline = [
 		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
 		[0.0, _start_shift],
+		[MENU_AT, _show_menu],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
@@ -53,11 +59,26 @@ func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
 	desk.spawn_scale = 4.0
-	desk.clock_scale = 8.0   # the clock visibly moves, but the shift doesn't end in the clip
-	desk.first_kind = "laptop"  # Day 20: Imaging Bench: the wiki's laptop standard, then set one up with Autopilot
+	desk.clock_scale = 2.7   # Day 21: 4:15pm to 5:00pm, so the shift ends after the first ticket
+	desk.first_kind = "lockout"
+	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
+	# Late in a good shift: 7 tickets worked, 6 right, 1 breach (the review wants 5+, 75%+, 2 or fewer).
+	desk.elapsed = 555.0
+	desk.solved = 7
+	desk.correct = 6
+	desk.breaches = 1
+	desk.cash = 1840
 	_auto = true
 	_step_t = 2.8  # the hook line plays over the first ticket
+
+
+## Day 21: leave the shift report for the title screen, with the new rank and what's next.
+func _show_menu() -> void:
+	main.summary.visible = false
+	desk.visible = false
+	main.title.visible = true
+	main.title.show_logged_in("DemoTech", main.career)
 
 
 func _process(delta: float) -> void:

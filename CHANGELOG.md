@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 21 — 2026-11-29
+- Get promoted: climb the career ladder from Trainee to Service Delivery Manager, with a pay rise at every rank
+- Every shift now ends with a promotion review. Once you've worked enough tickets for the next rank, a good shift gets you promoted: at least five tickets, 75% or more right, and two SLA breaches or fewer
+- Each rank adds about 5% to every ticket's pay, and ranks never go down. Your rank and what the next one needs are on the title screen, and the leaderboard shows everyone's rank. Already played? You start at the rank your tickets so far have earned
+
 ## Day 20 — 2026-11-28
 - Set up laptops yourself: a new Imaging Bench tab (T) for new-starter and replacement laptop tickets. Pick the one laptop on the bench that's fit to go out
 - Check the client's laptop standard on the Client Wiki: Windows 11 Pro, enough RAM for the user's department, and the staff Autopilot group tag. Skip Home editions, reserved laptops, ones HR asked us to keep, and any that fail diagnostics

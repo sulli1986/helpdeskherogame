@@ -1,20 +1,20 @@
 {
- "day": 20,
+ "day": 21,
  "lines": [
   {
-   "text": "New today: the Imaging Bench. Set up laptops yourself."
+   "text": "New today: get promoted. Climb from trainee to manager."
   },
   {
-   "text": "The wiki's laptop standard says Finance staff need thirty-two gigs.",
-   "at": 3.0
+   "text": "Last ticket of the day. One more fix and the review is due.",
+   "at": 3.2
   },
   {
-   "text": "The supplier tagged this one as a shared PC. Fix the tag, then reset.",
-   "at": 7.5
+   "text": "A good shift means a promotion, and every rank pays about five percent more.",
+   "at": 16.8
   },
   {
-   "text": "Get it wrong and the ticket escalates.",
-   "at": 17.0
+   "text": "Your next rank is waiting on the title screen.",
+   "at": 22.8
   }
  ]
 }

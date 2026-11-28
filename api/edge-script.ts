@@ -108,7 +108,7 @@ async function loadSave(userId: number) {
 // coins = career cash earned (A$); it's what the leaderboard ranks.
 const int = (v: unknown, max = 1_000_000_000) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
 function cleanSave(b: Record<string, unknown>) {
-  return {
+  const out = {
     coins: int(b.coins),
     data: {
       playtime: int(b.playtime),
@@ -118,6 +118,10 @@ function cleanSave(b: Record<string, unknown>) {
       best: int(b.best),
     },
   };
+  // Career rank (Day 21). Only builds that know it send it: the save upsert keeps the highest rank
+  // stored, and a save with no rank yet lets the game start the player at their ticket count's rank.
+  if (b.rank !== undefined) (out.data as Record<string, number>).rank = int(b.rank, 20);
+  return out;
 }
 
 // ---------- routes ----------
@@ -164,7 +168,7 @@ async function handle(req: Request): Promise<Response> {
 
   if (req.method === "GET" && path === "/api/leaderboard") {
     const rows = await db.prepare(
-      "SELECT u.username, s.coins FROM saves s JOIN users u ON u.id = s.user_id WHERE u.username NOT LIKE 'smoke\\_%' ESCAPE '\\' ORDER BY s.coins DESC LIMIT 10",
+      "SELECT u.username, s.coins, json_extract(s.data, '$.rank') AS rank FROM saves s JOIN users u ON u.id = s.user_id WHERE u.username NOT LIKE 'smoke\\_%' ESCAPE '\\' ORDER BY s.coins DESC LIMIT 10",
     ).all();
     return json({ rows });
   }
@@ -181,7 +185,10 @@ async function handle(req: Request): Promise<Response> {
     // Ignore out-of-order saves (e.g. a slow request landing after a newer beacon).
     const w = await db.prepare(
       `INSERT INTO saves (user_id, coins, data, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET coins = excluded.coins, data = excluded.data, updated_at = excluded.updated_at
+       ON CONFLICT(user_id) DO UPDATE SET coins = excluded.coins,
+         data = CASE WHEN json_extract(saves.data, '$.rank') IS NULL THEN excluded.data
+                ELSE json_set(excluded.data, '$.rank', MAX(json_extract(saves.data, '$.rank'), COALESCE(json_extract(excluded.data, '$.rank'), 0))) END,
+         updated_at = excluded.updated_at
        WHERE COALESCE(json_extract(saves.data, '$.seq'), 0) <= COALESCE(json_extract(excluded.data, '$.seq'), 0)
        RETURNING coins`,
     ).bind(user.id, s.coins, JSON.stringify(s.data), now()).run();
