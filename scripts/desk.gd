@@ -9,6 +9,8 @@ extends Control
 ## hints (t.hints), and each one revealed takes HINT_COST off what that step pays.
 ## Messages tab (C): a chat with the caller on tickets with t.chat, for details the ticket leaves out.
 ## Questions the outcome depends on (ask.need) must have been asked when the ticket is closed.
+## On hold: a ticket held for the right reason that's waiting on someone (t.fu: an approval, a purchase,
+## a delivery) leaves the queue and comes back HOLD_WAIT seconds later, ready to finish (Tickets.follow_up).
 
 signal shift_ended(stats: Dictionary)
 signal cash_earned(amount: int, resolved: bool)  # resolved: the ticket is closed (not just one step)
@@ -38,6 +40,7 @@ const REP_RIGHT := 2.0
 const STEP_PAY := 0.5                  # multi-step tickets: each step pays this share of the ticket's pay
 const MAX_QUEUE := 8
 const HINT_COST := 0.25                # Ask a Senior: each hint revealed takes this share off the step's pay
+const HOLD_WAIT := [70.0, 110.0]       # seconds a held ticket waits for its approval / purchase / delivery
 const TOOL_ABOUT := {
 	"accounts": "Accounts: the client's users, groups, licences and sign-in settings. Nothing on this ticket needs a change here.",
 	"remote": "Remote Control: connect to one of the client's PCs and work on it. Nothing on this ticket needs it.",
@@ -64,6 +67,10 @@ var spawn_scale := 1.0     # demo speeds up arrivals
 var clock_scale := 1.0     # demo runs the shift clock faster
 var first_kind := ""       # demo forces the first ticket's type
 var pay_mult := 1.0        # career rank bonus (career.gd), set by main before each shift
+var follow_scale := 1.0    # demo: held tickets come back sooner
+var gen_demo := {}         # demo: cases to force in the ticket generator (Tickets.demo)
+var waiting: Array = []    # on hold: [{t, left (seconds), what}], back in the queue when left runs out
+var returned := 0          # held tickets that came back this shift
 var queue: Array = []      # open tickets (Dictionaries), each with "age" and "row"
 var current: Dictionary = {}
 var _answered := false
@@ -75,6 +82,7 @@ var _end_reason := ""
 var _layout: BoxContainer
 var _queue_panel: PanelContainer
 var _queue_list: VBoxContainer
+var _hold_label: Label         # under the queue: tickets on hold and what they're waiting on
 var _queue_head: Label
 var _detail_panel: PanelContainer
 var _empty: Label
@@ -145,9 +153,12 @@ func start(seed_value := -1) -> void:
 	else:
 		r.randomize()
 	gen = Tickets.new(r)
+	gen.demo = gen_demo
 	for t in queue:
 		t.row.queue_free()
 	queue.clear()
+	waiting.clear()
+	returned = 0
 	current = {}
 	elapsed = 0.0
 	cash = 0
@@ -161,6 +172,7 @@ func start(seed_value := -1) -> void:
 	running = true
 	visible = true
 	_show_ticket({})
+	_update_hold_label()
 	_spawn()  # opens the first ticket straight away
 	_update_bar()
 
@@ -181,6 +193,10 @@ func _process(delta: float) -> void:
 			_spawn()
 		else:  # held back: try again soon rather than after a whole gap
 			_next_spawn = 5.0 / spawn_scale
+	for w in waiting.duplicate():  # on hold: back once what it waited on arrives (and there's room)
+		w.left -= delta * follow_scale
+		if w.left <= 0.0 and queue.size() < MAX_QUEUE:
+			_return_from_hold(w)
 
 	for t in queue.duplicate():
 		t.age += delta
@@ -229,6 +245,8 @@ func answer(i: int) -> void:
 			problems = problems + Messages.check(current.chat)
 		if not problems.is_empty():
 			current.explain = "%s.\n%s" % [".\n".join(problems), current.explain]
+		elif held and current.has("fu"):  # waiting on someone: it comes back when they deliver
+			_put_on_hold(current)
 		current.acct_ok = problems.is_empty()
 		_resolve(problems.is_empty(), i)
 		return
@@ -452,11 +470,41 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 # ------------------------------------------------------------------ queue
-func _spawn() -> void:
-	var t: Dictionary = gen.make(first_kind)
-	first_kind = ""
-	t.id = _next_id
-	_next_id += 1
+## Put a rightly held ticket on hold until what it's waiting on arrives (see _return_from_hold).
+func _put_on_hold(t: Dictionary) -> void:
+	var w := {"t": t, "left": gen.rng.randf_range(HOLD_WAIT[0], HOLD_WAIT[1]), "what": t.fu.waiting}
+	waiting.append(w)
+	t.explain += "\nOn hold: waiting on %s. It comes back to your queue when that happens." % w.what
+	_update_hold_label()
+
+
+## What a held ticket waited on has arrived: it's back in the queue as a fresh step to finish.
+func _return_from_hold(w: Dictionary) -> void:
+	waiting.erase(w)
+	_update_hold_label()
+	var t: Dictionary = gen.follow_up(w.t)
+	if t.is_empty():
+		return
+	returned += 1
+	t.id = w.t.id
+	_spawn(t)
+	_show_toast("Back from hold: #%d" % t.id, UI.ACCENT)
+
+
+func _update_hold_label() -> void:
+	_hold_label.visible = not waiting.is_empty()
+	var lines: Array = []
+	for w in waiting:
+		lines.append("#%d %s: waiting on %s" % [w.t.id, w.t.subject, w.what])
+	_hold_label.text = "On hold (%d)\n%s" % [waiting.size(), "\n".join(lines)]
+
+
+func _spawn(t: Dictionary = {}) -> void:
+	if t.is_empty():
+		t = gen.make(first_kind)
+		first_kind = ""
+		t.id = _next_id
+		_next_id += 1
 	t.age = 0.0
 	t.sla = SLA[t.priority] + SLA_PER_STEP * t.get("steps", []).size()
 	t.row = _make_row(t)
@@ -518,7 +566,7 @@ func _end(reason: String) -> void:
 	_end_reason = reason
 	shift_ended.emit({
 		"cash": cash, "solved": solved, "correct": correct, "breaches": breaches,
-		"rep": int(maxf(rep, 0.0)), "reason": reason, "hints": hints_asked,
+		"rep": int(maxf(rep, 0.0)), "reason": reason, "hints": hints_asked, "returned": returned,
 	})
 
 
@@ -839,6 +887,9 @@ func _build() -> void:
 	_queue_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_queue_list.add_theme_constant_override("separation", 6)
 	scroll.add_child(_queue_list)
+	_hold_label = UI.label(qv, "", 13, UI.MUTED)
+	_hold_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hold_label.visible = false
 
 	# Ticket detail
 	_detail_panel = PanelContainer.new()

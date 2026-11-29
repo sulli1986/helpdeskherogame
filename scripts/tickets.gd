@@ -29,6 +29,7 @@ const FIRST := ["Sarah", "Jayden", "Priya", "Tom", "Mei", "Liam", "Aisha", "Josh
 const LAST := ["Nguyen", "Smith", "Patel", "Wilson", "Brown", "Taylor", "Chen", "Murphy", "Kelly", "Singh"]
 
 var rng: RandomNumberGenerator
+var demo := {}  # demo.gd only: force a ticket's case, e.g. {"share_who": "none"}
 
 
 func _init(r: RandomNumberGenerator = null) -> void:
@@ -58,6 +59,157 @@ func make(kind := "") -> Dictionary:
 		if st.has("options") and not st.has("net"):  # console and Toolbox steps keep their order
 			_shuffle_options(st)
 	return t
+
+
+## On hold: a ticket held for the right reason carries t.fu (what it's waiting on). Once that arrives
+## (the approval, the purchase, the delivery) desk.gd brings it back with follow_up(t): the same ticket,
+## now ready to finish in the same tool. Returns {} if this ticket has nothing to come back for.
+func follow_up(t: Dictionary) -> Dictionary:
+	var f: Dictionary = t.get("fu", {})
+	if f.is_empty():
+		return {}
+	var out: Dictionary = call("_follow_" + f.kind, f)
+	out.kind = t.kind
+	out.client = t.client
+	out.user = t.user
+	out.follow = true
+	return out
+
+
+## Share access: the data's owner or deputy has now approved it in the PSA. Still ask what they need.
+func _follow_share(f: Dictionary) -> Dictionary:
+	var c: Dictionary = f.c
+	var dept: String = f.dept
+	var own: Dictionary = wiki_page(c.client).owners[dept]
+	var role: String = "owner" if rng.randf() < 0.6 else "deputy"
+	var approver: String = own[role]
+	var acct: Dictionary = f.acct.duplicate(true)
+	acct.users = acct.orig.duplicate(true)
+	acct.goal = {"hold": false, "sam": c.sam, "unlock": false, "reset": false, "must_change": false, "add": [f.right],
+		"hold_why": "", "held_msg": "%s approved it, and they're the %s data's %s on the Client Wiki: grant it" % [approver, dept, role]}
+	var chat: Dictionary = f.chat.duplicate(true)
+	chat.log = [{"me": false, "text": "Hi again! %s has approved it now. Can I get into the %s folder?" % [approver, dept]}]
+	chat.typing = false
+	for a in chat.asks:
+		a.erase("asked")
+		a.erase("heard")
+	chat.asks[0].need = true
+	chat.asks[0].missing = "You never asked %s whether they need to edit the files or only view them, so the access level was a guess" % c.first
+	chat.asks[1].a = "%s did. They've approved it in the ticket." % approver
+	var level: String = "edit" if f.edit else "only view"
+	return {
+		"priority": 3,
+		"subject": "Need access to the %s share (approved)" % dept,
+		"body": "Back from hold: %s has approved %s's request in the PSA. It still doesn't say whether they need to view the files or edit them." % [approver, c.user],
+		"chat": chat,
+		"info_title": "Request",
+		"info": "Share:     \\\\FS01\\%s\nNTFS:      GG_%s_Read (Read & execute), GG_%s_Modify (Modify)\nAsked for: access for %s (view or edit? ask them: Messages tab)\nApproval:  %s in the PSA: \"Approved\" (after we held it)\nPolicy:    the data's owner or deputy approves (Client Wiki)" % [dept, dept, dept, c.user, approver],
+		"acct": acct,
+		"wiki": true,
+		"question": "Check who approved it on the Client Wiki (W), ask what they need (C), then grant it in Accounts (T)",
+		"options": [
+			"Done: I've granted it in Accounts",
+			"Hold: change nothing, get the %s data owner's approval first" % dept,
+		],
+		"answer": 0,
+		"hints": [
+			"Check the Client Wiki: is %s the %s data's owner or deputy? Then ask %s on the Messages tab whether they need to view the files or edit them." % [approver, dept, c.first],
+			"%s is the %s data's %s on the Client Wiki, so the approval counts now. Editing the files needs Modify; viewing them only needs Read & execute." % [approver, dept, role],
+			"On the Messages tab (C), ask %s: they need to %s the files. Then open %s in Accounts (not their namesake), tick %s and nothing else, and press Done." % [c.first, level, c.user, f.right],
+		],
+		"explain": "Holding it was right, and now %s, the %s data's %s on the Client Wiki, has approved it. %s said they need to %s the files, so add %s to %s and nothing more (least privilege). They sign out and back in for the new group to apply." % [
+			approver, dept, role, c.first, level, c.first, f.right],
+	}
+
+
+## New starter licence: the client approved buying one, and it's been bought (one spare now).
+func _follow_licence(f: Dictionary) -> Dictionary:
+	var c: Dictionary = f.c
+	var sku: String = f.sku
+	var short: String = sku.trim_prefix("Microsoft 365 ")
+	var acct: Dictionary = f.acct.duplicate(true)
+	acct.users = acct.orig.duplicate(true)
+	for s in acct.skus:
+		if s.name == sku:
+			s.total += 1  # the one we bought: exactly one spare
+	acct.goal = {"hold": false, "sam": c.sam, "unlock": false, "reset": false, "must_change": true, "add": [],
+		"licence": sku, "free": "", "hold_why": "",
+		"held_msg": "%s approved it and the new %s licence is in the tenant: assign it" % [f.mgr, short]}
+	return {
+		"priority": 3,
+		"subject": "New starter Monday (licence bought)",
+		"body": "Back from hold: %s approved buying one more %s licence, and it's now in the tenant. %s still needs it." % [f.mgr, short, c.user],
+		"info_title": "Request",
+		"info": "Starter:  %s (account created, no licence yet)\nNeeds:    %s\nBought:   1 x %s, approved by %s" % [c.user, f.needs, sku, f.mgr],
+		"acct": acct,
+		"question": "License them on the Accounts tab (T)",
+		"options": [
+			"Done: I've licensed them in Accounts",
+			"Hold: assign nothing, ask %s to approve buying one" % f.mgr,
+		],
+		"answer": 0,
+		"hints": [
+			"The Licences panel in Accounts now shows one spare %s: the one %s approved." % [short, f.mgr],
+			f.why,
+			"Open %s (not their namesake), assign %s, and press Done." % [c.user, short],
+		],
+		"explain": "Holding it was right: there was no spare licence and buying one needed %s's approval. Now it's bought, so assign the new %s licence to %s, not their namesake. %s" % [f.mgr, short, c.user, f.why],
+	}
+
+
+## Laptop: the one we ordered to the client's standard has arrived on the bench. Set it up.
+func _follow_laptop(f: Dictionary) -> Dictionary:
+	var c: Dictionary = f.c
+	var bench: Dictionary = f.bench.duplicate(true)
+	var lap: Dictionary = wiki_page(c.client).laptops
+	var used: Array = bench.laptops.map(func(x: Dictionary) -> String: return x.asset)
+	var asset := ""
+	while asset == "" or asset in used:
+		asset = "LT-%04d" % rng.randi_range(1001, 1098)
+	var m: Array = _pick(LAPTOP_MODELS)
+	var how: String = _pick(["none", "notag", "shared", "staff"])
+	var lt := {
+		"asset": asset, "model": m[0], "cpu": m[1], "ram": f.need, "disk": _pick(["256 GB SSD", "512 GB SSD", "1 TB SSD"]),
+		"edition": "Windows 11 Pro", "state": "New, in box",
+		"notes": "Ordered for %s to the Client Wiki standard. Delivered today." % c.user, "fault": "",
+		"battery": rng.randi_range(94, 100), "diag": false, "ap": {"registered": false, "tag": ""}, "user": "", "resets": [],
+	}
+	if how != "none":
+		lt.ap = {"registered": true, "tag": {"notag": "", "shared": lap.shared_tag, "staff": lap.tag}[how]}
+		lt.notes += " The supplier registered it in Autopilot for us."
+	bench.laptops.append(lt)
+	bench.goal = {"hold": false, "asset": asset, "tag": lap.tag, "user": c.user, "need_ram": f.need, "dept": f.dept,
+		"hold_why": ""}
+	var todo: Array = ["run its diagnostics"]
+	if not lt.ap.registered:
+		todo.append("register it in Autopilot with tag %s" % lap.tag)
+	elif lt.ap.tag != lap.tag:
+		todo.append("change its group tag from %s to %s" % [lt.ap.tag if lt.ap.tag != "" else "(none)", lap.tag])
+	todo.append("assign it to %s (not %s)" % [c.user, f.namesake])
+	todo.append("wipe and reset it")
+	var steps: String = ", ".join(todo.slice(0, todo.size() - 1)) + ", then " + todo.back()
+	return {
+		"priority": 3,
+		"subject": "%s (delivered)" % f.subject,
+		"body": "Back from hold: the laptop we ordered for %s has been delivered to the bench as %s." % [c.user, asset],
+		"info_title": "Request",
+		"info": f.info + "\nArrived:  %s, ordered to the standard" % asset,
+		"bench": bench,
+		"wiki": true,
+		"question": "Set the new laptop up on the Imaging Bench tab (T)",
+		"options": [
+			"Done: the laptop is set up with Autopilot and ready for %s" % c.first,
+			"Hold: nothing on the bench can go out. Order one to the standard",
+		],
+		"answer": 0,
+		"hints": [
+			"The laptop we ordered, %s, is on the Imaging Bench. The others are the same ones that couldn't go out before." % asset,
+			"%s %s meets it. Check its Autopilot registration and group tag against the Client Wiki." % [f.why, asset],
+			"On %s: %s. Then press Done." % [asset, steps],
+		],
+		"explain": "Holding it was right: nothing on the bench was fit. %s The one we ordered, %s, meets it. On %s: %s. Autopilot then joins it to Entra ID and enrols it in Intune with the staff profile." % [
+			f.why, asset, asset, steps],
+	}
 
 
 # ---------------------------------------------------------------- phishing
@@ -289,6 +441,7 @@ func _make_share(c: Dictionary) -> Dictionary:
 	var edit := rng.randf() < 0.5
 	var roll := rng.randf()
 	var who: String = "owner" if roll < 0.3 else ("deputy" if roll < 0.5 else ("other" if roll < 0.7 else ("lead" if roll < 0.85 else "none")))
+	who = demo.get("share_who", who)  # the clip can pick the case it shows
 	var approver := ""
 	var other_dept := ""
 	if who == "owner":
@@ -363,7 +516,7 @@ func _make_share(c: Dictionary) -> Dictionary:
 			{"q": "Which folder is it, exactly?", "a": "\\\\FS01\\%s, the %s share." % [dept, dept], "need": false},
 		],
 	}
-	return {
+	var out := {
 		"priority": 3,
 		"subject": "Need access to the %s share" % dept,
 		"body": "%s asked in chat: \"Can I please get access to the %s folder?\" It doesn't say whether they need to view the files or edit them." % [c.user, dept],
@@ -386,6 +539,11 @@ func _make_share(c: Dictionary) -> Dictionary:
 		],
 		"explain": explain,
 	}
+	if not approved:  # held right: the data's owner or deputy approves it later and it comes back (follow_up)
+		out.fu = {"kind": "share", "c": c.duplicate(), "dept": dept, "edit": edit, "job": job, "right": right,
+			"acct": acct.duplicate(true), "chat": chat.duplicate(true),
+			"waiting": "the %s data's owner or deputy to approve it" % dept}
+	return out
 
 
 ## Toolbox > Client Wiki: each client's page, the same every time for that client (seeded from its
@@ -905,7 +1063,7 @@ func _make_licence(c: Dictionary) -> Dictionary:
 		"leaver": "None spare, but %s has left and their mailbox is already a shared mailbox under 50 GB with no hold or archive, and their OneDrive files were handed over, so it needs no licence: remove theirs, then assign it to %s." % [leaver_name, c.first],
 		"buy": "None spare and no leaver to free one from, so hold and ask %s to approve buying one. A cheaper licence that doesn't cover the needs isn't a fix, and never take one from someone who still works there." % mgr,
 	}[stock]
-	return {
+	var out := {
 		"priority": 3,
 		"subject": "New starter Monday",
 		"body": "%s (Office Manager): \"%s starts Monday. Their account's set up, can you get them licensed?\"" % [mgr, c.user],
@@ -927,6 +1085,10 @@ func _make_licence(c: Dictionary) -> Dictionary:
 		],
 		"explain": "%s %s" % [why, how],
 	}
+	if stock == "buy":  # held right: the client approves buying one, it's bought and the ticket comes back (follow_up)
+		out.fu = {"kind": "licence", "c": c.duplicate(), "mgr": mgr, "sku": sku, "tier": tier, "acct": acct.duplicate(true),
+			"needs": needs, "why": why, "waiting": "%s to approve buying a %s licence" % [mgr, short]}
+	return out
 
 
 # ---------------------------------------------------------------- MFA fatigue
@@ -1385,7 +1547,7 @@ func _make_laptop(c: Dictionary) -> Dictionary:
 	var info: String = ("Starter:  %s, %s. Account and licence are ready\nNeeds:    a laptop to %s's standard (Client Wiki)\nBench:    on the Imaging Bench tab (T)" % [c.user, dept, c.client]
 		if starter else
 		"Caller:   %s, %s. Their own laptop is away for repair\nNeeds:    a replacement to %s's standard (Client Wiki)\nBench:    on the Imaging Bench tab (T)" % [c.user, dept, c.client])
-	return {
+	var out := {
 		"priority": 3,
 		"subject": subject,
 		"body": body,
@@ -1412,6 +1574,11 @@ func _make_laptop(c: Dictionary) -> Dictionary:
 				why, good, "; ".join(bad), good, steps,
 				" Diagnostics catch a worn battery the specs don't show." if bad_battery != "" else ""]),
 	}
+	if hold:  # held right: a laptop to the standard is ordered, arrives and the ticket comes back (follow_up)
+		out.fu = {"kind": "laptop", "c": c.duplicate(), "bench": bench.duplicate(true), "dept": dept, "need": need,
+			"namesake": namesake, "subject": subject, "info": info, "why": why,
+			"waiting": "the laptop we ordered to arrive"}
+	return out
 
 
 func _laptop_why(lt: Dictionary, dept: String, need: int) -> String:

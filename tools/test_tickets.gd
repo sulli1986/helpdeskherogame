@@ -16,6 +16,7 @@ const COMMANDS := ["ipconfig", "ipconfig /all", "ipconfig/all", "ipconfig /renew
 	"tracert google.com", "foo", "help"]
 
 var fails := 0
+var follow_ups := 0
 
 
 func _init() -> void:
@@ -28,6 +29,17 @@ func _init() -> void:
 		for i in PER_KIND:
 			var t: Dictionary = g.make(kind)
 			_check(kind, t)
+			if t.has("fu"):  # On hold: only a rightly held ticket comes back, and the follow-up must be doable
+				if t.answer != t.options.size() - 1:
+					_fail(kind, "a ticket that shouldn't be held has a follow-up")
+				var fu: Dictionary = g.follow_up(t)
+				if fu.is_empty():
+					_fail(kind, "follow-up is empty")
+				else:
+					follow_ups += 1
+					_check(kind, fu)
+					if fu.answer != 0:
+						_fail(kind, "follow-up should be finished (Done), not held again")
 			if t.has("options") and t.has("answer") and t.answer >= 0 and t.answer < t.options.size():
 				answers[t.options[t.answer]] = true
 			if t.has("acct"):  # Toolbox work: what has to be done in the tool must vary too
@@ -42,7 +54,9 @@ func _init() -> void:
 		# A ticket type whose right answer never varies is a memory test, not a puzzle.
 		if answers.size() < 2:
 			_fail(kind, "right answer never changes across %d tickets" % PER_KIND)
-	print("tickets: %d kinds x %d, %d failure(s)" % [T.KINDS.size(), PER_KIND, fails])
+	if follow_ups == 0:
+		_fail("all", "no ticket ever comes back from hold")
+	print("tickets: %d kinds x %d (+%d back from hold), %d failure(s)" % [T.KINDS.size(), PER_KIND, follow_ups, fails])
 	quit(1 if fails > 0 else 0)
 
 

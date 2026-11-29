@@ -1,20 +1,20 @@
 {
- "day": 21,
+ "day": 22,
  "lines": [
   {
-   "text": "New today: get promoted. Climb from trainee to manager."
+   "text": "New today: holds come back."
   },
   {
-   "text": "Last ticket of the day. One more fix and the review is due.",
-   "at": 3.2
+   "text": "Nobody who owns these files approved it, so we change nothing and hold.",
+   "at": 3.0
   },
   {
-   "text": "A good shift means a promotion, and every rank pays about five percent more.",
-   "at": 16.8
+   "text": "Now the owner has said yes. It's back in the queue to finish.",
+   "at": 10.4
   },
   {
-   "text": "Your next rank is waiting on the title screen.",
-   "at": 22.8
+   "text": "Ask what they need, grant read access, and it's done.",
+   "at": 17.6
   }
  ]
 }

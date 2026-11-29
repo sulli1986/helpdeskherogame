@@ -8,9 +8,10 @@ extends Node
 const END_AT := 27.0
 const READ_TIME := 2.4      # seconds "reading" a ticket before answering
 const RESULT_TIME := 1.8    # seconds showing the explanation
-const WRONG_AT := 99.0      # one deliberate wrong call after the feature (off on Day 21: the shift must earn a promotion)
-const SEED := 1             # Day 21: the last ticket of a good shift, then the promotion review
-const MENU_AT := 22.5       # Day 21: back to the title screen to show the new rank and the next one
+const WRONG_AT := 99.0      # one deliberate wrong call after the feature (off since Day 21)
+const SEED := 1
+const MENU_AT := 22.5       # Day 21: back to the title screen to show the new rank (not in the timeline since Day 22)
+const QUICK := true         # Day 22: two tickets in one clip, so skip the extras and keep the pauses short
 
 var main: Node
 var desk: Node
@@ -43,14 +44,12 @@ func start(m: Node) -> void:
 		{"username": "TierOneTom", "coins": 48210}, {"username": "PatchTuesdayQueen", "coins": 39870},
 		{"username": "DNSdetective", "coins": 21540, "rank": 3}, {"username": "DemoTech", "coins": 8730, "rank": 2},
 	])
-	# Day 21: 38 tickets on Analyst I's +5% pay. The lockout makes 39 and the shift's earlier wrong
-	# call (counted at shift end) makes 40: enough for Analyst II, and the shift passes the review.
+	# An Analyst I career (Day 21's +5% pay); the Day 22 clip ends before the shift does.
 	main.career = {"coins": 8420, "shifts": 3, "solved": 38, "best": 2900, "rank": 1}
 
 	_timeline = [
 		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
 		[0.0, _start_shift],
-		[MENU_AT, _show_menu],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
@@ -58,17 +57,17 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	desk.spawn_scale = 4.0
-	desk.clock_scale = 2.7   # Day 21: 4:15pm to 5:00pm, so the shift ends after the first ticket
-	desk.first_kind = "lockout"
+	# Day 22: an unapproved share request is held, the owner approves it, and it comes back to finish.
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the one ticket
+	desk.follow_scale = 60.0  # back from hold in a second or two instead of a minute or more
+	desk.gen_demo = {"share_who": "none"}
+	desk.first_kind = "share"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
-	# Late in a good shift: 7 tickets worked, 6 right, 1 breach (the review wants 5+, 75%+, 2 or fewer).
-	desk.elapsed = 555.0
-	desk.solved = 7
-	desk.correct = 6
-	desk.breaches = 1
-	desk.cash = 1840
+	desk.elapsed = 150.0  # late morning
+	desk.solved = 3
+	desk.correct = 3
+	desk.cash = 760
 	_auto = true
 	_step_t = 2.8  # the hook line plays over the first ticket
 
@@ -165,6 +164,14 @@ func _plan_accounts(t: Dictionary) -> void:
 	var acc: Node = desk._accounts
 	var goal: Dictionary = t.acct.goal
 	_plan = []
+	if QUICK and goal.hold and t.get("wiki", false):  # Day 22: the wiki shows nobody who counts approved it: hold
+		var w: Node = desk._wiki
+		_plan.append_array([
+			[desk.show_tab.bind("wiki"), 0.1],
+			[func() -> void: _scroll_to(w.owners_head if w.owners_head else w), 3.2],
+			[desk.answer.bind(1), RESULT_TIME + 1.4],
+		])
+		return
 	if t.has("chat"):  # Day 19: ask the caller what the ticket leaves out, and wait for the reply
 		var msgs: Node = desk._msgs
 		_plan.append_array([
@@ -175,13 +182,13 @@ func _plan_accounts(t: Dictionary) -> void:
 		var wiki: Node = desk._wiki
 		_plan.append_array([
 			[desk.show_tab.bind("wiki"), 0.1],
-			[func() -> void: _scroll_to(wiki.owners_head if wiki.owners_head else wiki), 4.0],
+			[func() -> void: _scroll_to(wiki.owners_head if wiki.owners_head else wiki), 2.2 if QUICK else 4.0],
 		])
 	_plan.append_array([
 		[desk.show_tab.bind("accounts"), 0.1],
-		[_scroll_to.bind(acc), 1.4],
+		[_scroll_to.bind(acc), 1.0 if QUICK else 1.4],
 		[acc.select.bind(goal.sam), 0.1],
-		[_scroll_to.bind(acc._profile), 2.4 if t.get("wiki", false) else 4.2],  # "check their mobile on file"
+		[_scroll_to.bind(acc._profile), 1.6 if QUICK else (2.4 if t.get("wiki", false) else 4.2)],  # "check their mobile on file"
 	])
 	if t.acct.get("security", false):  # Day 15: read the sign-in log, then contain it
 		_plan.append([func() -> void: _scroll_to(acc.sec_log if acc.sec_log else acc), 3.2])

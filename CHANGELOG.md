@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 22 — 2026-11-30
+- Holds come back: a ticket you rightly held because it was waiting on someone now comes back to your queue once they deliver, ready for you to finish
+- Access request with no approval from the data's owner? Hold it, and a minute or so later the owner or deputy approves it and it's back: ask what they need and grant it. Same for a licence the client has to approve buying, and a laptop that had to be ordered
+- Tickets waiting on someone are listed under the queue as "On hold", and your shift summary counts how many came back. Only right holds come back: a wrong one still escalates
+
 ## Day 21 — 2026-11-29
 - Get promoted: climb the career ladder from Trainee to Service Delivery Manager, with a pay rise at every rank
 - Every shift now ends with a promotion review. Once you've worked enough tickets for the next rank, a good shift gets you promoted: at least five tickets, 75% or more right, and two SLA breaches or fewer
