@@ -1,20 +1,20 @@
 {
- "day": 22,
+ "day": 23,
  "lines": [
   {
-   "text": "New today: holds come back."
+   "text": "New today: printers come back from hold."
   },
   {
-   "text": "Nobody who owns these files approved it, so we change nothing and hold.",
-   "at": 3.0
+   "text": "A fuser fault is hardware, so we log it with the vendor and hold.",
+   "at": 3.4
   },
   {
-   "text": "Now the owner has said yes. It's back in the queue to finish.",
-   "at": 10.4
+   "text": "The technician has been, but the new board took a new address.",
+   "at": 12.8
   },
   {
-   "text": "Ask what they need, grant read access, and it's done.",
-   "at": 17.6
+   "text": "Reserve it, point the queue at it, and the test page prints.",
+   "at": 19.6
   }
  ]
 }

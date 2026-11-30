@@ -29,17 +29,24 @@ func _init() -> void:
 		for i in PER_KIND:
 			var t: Dictionary = g.make(kind)
 			_check(kind, t)
-			if t.has("fu"):  # On hold: only a rightly held ticket comes back, and the follow-up must be doable
-				if t.answer != t.options.size() - 1:
+			var held: Dictionary = t
+			for depth in 3:  # On hold: only a rightly held ticket comes back, and the follow-up must be doable
+				if not held.has("fu"):
+					break
+				if held.answer != held.options.size() - 1:
 					_fail(kind, "a ticket that shouldn't be held has a follow-up")
-				var fu: Dictionary = g.follow_up(t)
+				var fu: Dictionary = g.follow_up(held)
 				if fu.is_empty():
 					_fail(kind, "follow-up is empty")
-				else:
-					follow_ups += 1
-					_check(kind, fu)
-					if fu.answer != 0:
-						_fail(kind, "follow-up should be finished (Done), not held again")
+					break
+				follow_ups += 1
+				_check(kind, fu)
+				if fu.answer != 0 and not fu.has("fu"):
+					_fail(kind, "a follow-up held again must come back again")
+				if fu.has("fu") and depth > 0:
+					_fail(kind, "follow-ups keep coming back")
+				answers["fu:" + str(fu.get("net", {}).get("goal", {}).get("fault", fu.answer))] = true
+				held = fu
 			if t.has("options") and t.has("answer") and t.answer >= 0 and t.answer < t.options.size():
 				answers[t.options[t.answer]] = true
 			if t.has("acct"):  # Toolbox work: what has to be done in the tool must vary too
@@ -197,15 +204,19 @@ func _check_net(kind: String, t: Dictionary) -> void:
 		_fail(kind, "net options must be Done / Hold, answer matching goal.hold")
 	var tm: Dictionary = N.mfp_in(n, goal.mfp)
 	var other: Dictionary = N.mfp_in(n, goal.other)
-	if tm.is_empty() or other.is_empty() or not N.printing(other) or N.printing(tm):
+	var clean: bool = goal.fault == "clean"  # back from the vendor's visit and already fixed: check, then Done
+	if tm.is_empty() or other.is_empty() or not N.printing(other) or N.printing(tm) != clean:
 		_fail(kind, "net: the target must be broken and the other printer working")
 		return
 	if not goal.mfp in t.body:
 		_fail(kind, "net: body doesn't name the broken printer")
-	if N.check(n, false).is_empty() or N.check(n, true).is_empty():
+	if (N.check(n, false).is_empty() and not clean) or N.check(n, true).is_empty():
 		_fail(kind, "net: untouched network judged right")
 	var fix: Array = {"job": [["cancel"]], "paused": [["resume"]], "ip": [["port", goal.new_ip], ["reserve"]],
-		"cable": [["cable"]], "toner_spare": [["spare"]], "toner_order": [["order"]], "fuser": [["service"]]}[goal.fault]
+		"cable": [["cable"]], "toner_spare": [["spare"]], "toner_order": [["order"]], "fuser": [["service"]],
+		"delivered": [["fit"]], "wrong_toner": [["return"]], "clean": []}[goal.fault]
+	if n.has("delivery") != (goal.fault in ["delivered", "wrong_toner"]) or (goal.fault == "wrong_toner" and n.delivery.colour == "black"):
+		_fail(kind, "net: the delivered toner doesn't match the case")
 	if goal.fault == "toner_spare" and not n.spare or goal.fault == "toner_order" and n.spare:
 		_fail(kind, "net: spare toner doesn't match the case")
 	var ok: Dictionary = n.duplicate(true)
@@ -223,10 +234,12 @@ func _check_net(kind: String, t: Dictionary) -> void:
 			_fail(kind, "net: missing DHCP reservation wasn't caught")
 	var bad: Array = [["spooler", "PRINT01"], ["port", goal.mfp, "192.168.10.%d" % (60 if goal.fault != "ip" else 51)],
 		["port", goal.other, "192.168.10.99"], ["order", goal.other], ["service", goal.other]]
-	if not goal.fault.begins_with("toner"):
+	if not goal.fault.begins_with("toner") and goal.fault != "delivered":  # once fitted, a spare for the cupboard is fine
 		bad.append(["order", goal.mfp])
 	if goal.fault != "fuser":
 		bad.append(["service", goal.mfp])
+	if n.has("delivery") and goal.fault != "wrong_toner":
+		bad.append(["return", goal.mfp])
 	for b in bad:  # each harmful action on top of the right fix must fail
 		var w: Dictionary = n.duplicate(true)
 		for f in fix:
@@ -234,7 +247,23 @@ func _check_net(kind: String, t: Dictionary) -> void:
 		N.apply(w, b[0], b[1], b[2] if b.size() > 2 else null)
 		if N.check(w, goal.hold).is_empty():
 			_fail(kind, "net: harmful %s wasn't caught (%s)" % [str(b), goal.fault])
-	for a in ["bounce", "cable", "spare"]:  # harmless checks on the other printer change nothing
+	if goal.fault == "delivered":  # ordering more instead of fitting the delivery is wrong; a spare once it's fitted is fine
+		var o: Dictionary = n.duplicate(true)
+		N.apply(o, "order", goal.mfp)
+		if N.check(o, false).is_empty() or N.check(o, true).is_empty():
+			_fail(kind, "net: ordering instead of fitting the delivery wasn't caught")
+		N.apply(o, "fit", goal.mfp)
+		var p: Dictionary = n.duplicate(true)
+		N.apply(p, "fit", goal.mfp)
+		N.apply(p, "order", goal.mfp)
+		if not N.check(p, false).is_empty():
+			_fail(kind, "net: a spare ordered after fitting the delivery was judged wrong")
+	if goal.fault == "wrong_toner":  # trying to fit the wrong colour changes nothing
+		var x: Dictionary = n.duplicate(true)
+		N.apply(x, "fit", goal.mfp)
+		if N.printing(N.mfp_in(x, goal.mfp)):
+			_fail(kind, "net: the wrong toner fitted")
+	for a in ["bounce", "cable", "spare", "fit"]:  # harmless checks on the other printer change nothing
 		var h: Dictionary = n.duplicate(true)
 		for f in fix:
 			N.apply(h, f[0], goal.mfp, f[1] if f.size() > 1 else null)

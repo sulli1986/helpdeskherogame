@@ -5,7 +5,7 @@ extends Node
 ## first_kind set to the new/changed ticket, and the autopilot plays it at a watchable pace while
 ## the voiceover (tools/clip_script.json) explains it. Keep END_AT about 27s.
 
-const END_AT := 27.0
+const END_AT := 27.5
 const READ_TIME := 2.4      # seconds "reading" a ticket before answering
 const RESULT_TIME := 1.8    # seconds showing the explanation
 const WRONG_AT := 99.0      # one deliberate wrong call after the feature (off since Day 21)
@@ -57,11 +57,12 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 22: an unapproved share request is held, the owner approves it, and it comes back to finish.
+	# Day 23: a printer with a fuser fault is logged with the vendor and held; the technician visits,
+	# it comes back, and the new main board put it on a new DHCP address: re-point and reserve it.
 	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the one ticket
-	desk.follow_scale = 60.0  # back from hold in a second or two instead of a minute or more
-	desk.gen_demo = {"share_who": "none"}
-	desk.first_kind = "share"
+	desk.follow_scale = 200.0  # back from hold in under a second instead of a minute or more
+	desk.gen_demo = {"printer_fault": "fuser", "printer_back": "ip"}
+	desk.first_kind = "printer"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
 	desk.elapsed = 150.0  # late morning
@@ -305,14 +306,34 @@ func _plan_mail(t: Dictionary) -> void:
 func _plan_net(t: Dictionary) -> void:
 	var nm: Node = desk._net
 	var goal: Dictionary = t.net.goal
-	_plan = [
-		[desk.show_tab.bind("net"), 1.6],                    # the map: PRINT01 has a problem
+	_plan = [[desk.show_tab.bind("net"), 1.2]]               # the map: PRINT01 has a problem
+	if t.get("follow", false):  # Day 23: back from hold: the technician's report under Recent changes
+		_plan[0][1] = 2.4
+	if goal.fault == "fuser":  # Day 23: straight to the printer's panel: E-542 that survives a power cycle
+		_plan.append_array([[nm.select.bind(goal.mfp), 0.1], [func() -> void: _scroll_to(nm.focus), 0.4],
+			[nm.read_panel.bind(goal.mfp), 1.8], [nm.act.bind("service", goal.mfp), 0.1], [_scroll_to_end, 1.4],
+			[desk.answer.bind(1), RESULT_TIME]])
+		return
+	_plan.append_array([
 		[nm.select.bind("PRINT01"), 0.1],
 		[func() -> void: _scroll_to(nm.focus), 1.0],
 		[nm.ping.bind(goal.mfp), 0.1],
 		[_scroll_to_end, 1.8],                               # Offline, ping times out
-	]
+	])
 	match goal.fault:
+		"ip" when t.get("follow", false):  # Day 23: reserve its new lease, re-point the queue, test page
+			_plan.append_array([
+				[nm.select.bind("FW01"), 0.1],
+				[func() -> void: _scroll_to(nm.focus), 2.4],  # leased today 10:xx: the new board's DHCP address
+				[nm.act.bind("reserve", goal.mfp), 1.2],
+				[nm.select.bind("PRINT01"), 0.1],
+				[func() -> void: _scroll_to(nm.focus), 0.5],
+				[func() -> void: nm._port_edit[goal.mfp].text = goal.new_ip, 0.8],
+				[nm.act.bind("port", goal.mfp, goal.new_ip), 0.1],
+				[func() -> void: _scroll_to(nm.focus), 0.8],
+				[nm.test_page.bind(goal.mfp), 0.1],
+				[_scroll_to_end, 1.4],                       # the caller: the test page came out
+			])
 		"ip":
 			_plan.append_array([
 				[nm.select.bind("FW01"), 0.1],

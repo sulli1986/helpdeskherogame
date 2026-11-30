@@ -9,8 +9,11 @@ extends VBoxContainer
 ##        paused, stuck ({} or {doc, mb}), jobs, oldest, black, last_job}
 ## lease = {ip, host, mac, reserved, when}
 ## act = {act, dev, arg}: cancel / resume / port (arg = new IP) / spooler (arg = jobs it threw away) /
-##       reserve (dev = host) / bounce / cable / spare / order / service
+##       reserve (dev = host) / bounce / cable / spare / order / service / fit (the delivered toner) / return (it)
 ## goal = {fault ("job"/"paused"/"ip"/"cable"/"toner_spare"/"toner_order"/"fuser"), mfp, other, new_ip, hold, hold_why}
+## Back from hold (Tickets._follow_printer): net.delivery = {colour, gone} when toner arrived; goal.fault is then
+## "delivered" / "wrong_toner" (hold again: goal.need = "return"), or after the vendor's visit (goal.visit)
+## "clean" (nothing to fix) / "cable" / "ip".
 ## net.mode == "office": the fix step of an "internet is down" ticket instead (ISP, modem, FW01, DC01);
 ## its data, actions, checks and panels live in netmap_office.gd.
 
@@ -94,6 +97,26 @@ func read_panel(name: String) -> void:
 	_refresh()
 
 
+## Back from hold: the caller reads the label on the toner box that arrived (changes nothing).
+func read_label() -> void:
+	var d: Dictionary = net.get("delivery", {})
+	if d.is_empty() or d.gone:
+		last_msg = "%s: \"There's no new toner box here.\"" % net.caller
+	else:
+		last_msg = "%s: \"It says toner cartridge, %s, and the model number matches the printer. One cartridge.\"" % [net.caller, d.colour.to_upper()]
+	_refresh()
+
+
+## PRINT01 sends a test page to a printer (changes nothing): proof it prints across the network.
+func test_page(name: String) -> void:
+	var m := mfp_in(net, name)
+	if printing(m):
+		last_msg = "%s: \"The test page has just come out of %s, and it looks fine.\"" % [net.caller, name]
+	else:
+		last_msg = "Test page sent to %s from PRINT01. It's stuck in the queue: %s." % [name, queue_status(net, m)]
+	_refresh()
+
+
 ## Office mode: the caller reads out the ISP modem's lights.
 func read_modem() -> void:
 	net.modem_read = true
@@ -160,7 +183,8 @@ static func apply(n: Dictionary, what: String, dev: String, arg = null) -> Strin
 		"cable":
 			if not m.link:
 				m.link = true
-				msg = "%s: \"It was hanging out of the wall socket behind the new desk. It's back in and the light's on.\"" % who
+				msg = ("%s: \"It had come out of the wall socket behind it when it was moved. It's back in and the light's on.\"" if n.goal.get("visit", false)
+					else "%s: \"It was hanging out of the wall socket behind the new desk. It's back in and the light's on.\"") % who
 			else:
 				msg = "%s: \"It's plugged in firmly at both ends and the little light's on.\"" % who
 		"spare":
@@ -174,9 +198,29 @@ static func apply(n: Dictionary, what: String, dev: String, arg = null) -> Strin
 				m.black = 100
 				msg = "%s: \"Done, it's warming up... and it's printing!\"" % who
 		"order":
-			msg = "Black toner for %s ordered on the print contract: delivery in 1-2 business days." % dev
+			msg = "Black toner for %s ordered on the print contract: on its way by courier." % dev
 		"service":
-			msg = "Service call logged with the print vendor for %s: a technician is booked for tomorrow morning." % dev
+			msg = "Service call logged with the print vendor for %s: a technician is booked to come out." % dev
+		"fit":
+			var d: Dictionary = n.get("delivery", {})
+			if d.is_empty() or d.gone:
+				msg = "%s: \"There's no new toner here to fit.\"" % who
+			elif d.colour != "black":
+				msg = "%s: \"It won't go in the black slot. The box says %s, and it only fits the %s one.\"" % [who, d.colour, d.colour]
+			elif m.state != "toner":
+				msg = "%s: \"It says black is at %d%%. It doesn't need one.\"" % [who, m.black]
+			else:
+				d.gone = true
+				m.state = "ready"
+				m.black = 100
+				msg = "%s: \"It's in, it's warming up... and it's printing!\"" % who
+		"return":
+			var d: Dictionary = n.get("delivery", {})
+			if d.is_empty() or d.gone:
+				msg = "There's no delivery to send back."
+			else:
+				d.gone = true
+				msg = "Reported to the supplier: they'll collect the %s cartridge and send black toner by courier." % d.colour if d.colour != "black" else "Black toner sent back to the supplier."
 	n.done.append({"act": what, "dev": dev, "arg": arg})
 	if not m.is_empty() and printing(m):
 		m.jobs = 0
@@ -222,17 +266,26 @@ static func check(n: Dictionary, held: bool) -> Array:
 				if d.arg != m.ip:
 					out.append("Pointed %s's port at %s, but that printer is at %s" % [d.dev, d.arg, m.ip])
 			"order":
-				if d.dev != goal.mfp or not goal.fault.begins_with("toner"):
+				if d.dev == goal.mfp and goal.fault == "delivered" and not n.delivery.gone:
+					out.append("Ordered more black toner for %s, but the one we ordered has just arrived: fit it" % d.dev)
+				elif d.dev == goal.mfp and goal.fault == "delivered":
+					pass  # it's fitted: a spare for the cupboard is fine
+				elif d.dev == goal.mfp and goal.fault == "wrong_toner":
+					out.append("Ordered a second black toner on the contract, but the supplier sent the wrong one: report the wrong delivery and they send black")
+				elif d.dev != goal.mfp or not goal.fault.begins_with("toner"):
 					out.append("Ordered toner %s doesn't need" % d.dev)
 			"service":
 				if d.dev != goal.mfp or goal.fault != "fuser":
-					out.append("Logged a chargeable vendor call-out for %s, but %s" % [d.dev,
-						"that printer is fine" if d.dev != goal.mfp else "it isn't a hardware fault"])
+					out.append("Logged a vendor call-out for %s, but %s" % [d.dev,
+						"that printer is fine" if d.dev != goal.mfp else ("the technician has just replaced the fuser" if goal.get("visit", false) else "it isn't a hardware fault")])
+			"return":
+				if goal.fault != "wrong_toner":
+					out.append("Sent back the black toner %s needed, so it's still out of toner" % goal.mfp)
 		if d.dev == goal.mfp:
 			did[d.act] = true
 	var t := mfp_in(n, goal.mfp)
 	if goal.hold:
-		var need := "order" if goal.fault == "toner_order" else "service"
+		var need: String = goal.get("need", "order" if goal.fault == "toner_order" else "service")
 		if not did.has(need):
 			out.push_front("Nothing's been done to get it fixed: %s" % goal.hold_why)
 		elif not held:
@@ -421,6 +474,7 @@ func _print01(v: VBoxContainer) -> void:
 		q.add_child(row)
 		_button(row, "Ping printer", ping.bind(m.name), true)
 		_button(row, "Open web page", web_page.bind(m.name), true)
+		_button(row, "Print test page", test_page.bind(m.name), true)
 		if not m.stuck.is_empty():
 			_button(row, "Cancel job 1", act.bind("cancel", m.name), _enabled)
 		if m.paused:
@@ -452,7 +506,8 @@ func _printer(v: VBoxContainer, m: Dictionary) -> void:
 		_mono(v, "\n".join(lines))
 		var said := ""
 		if not m.link:
-			said = "\"Someone moved the desks around it last night, if that matters.\""
+			said = ("\"The technician pulled it out from the wall to get at the back.\"" if net.goal.get("visit", false)
+				else "\"Someone moved the desks around it last night, if that matters.\"")
 		elif m.state == "fuser":
 			said = "\"I turned it off and on twice. It comes back during warm-up.\""
 		if said != "":
@@ -460,6 +515,11 @@ func _printer(v: VBoxContainer, m: Dictionary) -> void:
 	UI.label(v, "Hands-on jobs", 13, UI.MUTED)
 	_button(v, "Ask %s to check its network cable at both ends" % net.caller, act.bind("cable", m.name), _enabled)
 	_button(v, "Ask %s to fit the spare black toner from the cupboard" % net.caller, act.bind("spare", m.name), _enabled)
+	var d: Dictionary = net.get("delivery", {})
+	if not d.is_empty() and m.name == net.goal.mfp:  # back from hold: the toner we ordered for it has arrived
+		_button(v, "Ask %s to read the label on the toner box that arrived" % net.caller, read_label, true)
+		_button(v, "Ask %s to fit the toner that arrived" % net.caller, act.bind("fit", m.name), _enabled and not d.gone)
+		_button(v, "Send the toner that arrived back to the supplier (wrong part)", act.bind("return", m.name), _enabled and not d.gone)
 	_button(v, "Order black toner on the print contract", act.bind("order", m.name), _enabled)
 	_button(v, "Log a service call with the print vendor (on-site service is on the contract)", act.bind("service", m.name), _enabled)
 

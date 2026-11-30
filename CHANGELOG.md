@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 23 — 2026-12-01
+- Printers come back from hold: once the toner you ordered arrives or the vendor's technician has been, the printer ticket is back in your queue to finish on the Network Map
+- Toner delivered? Ask the caller to read the box before it goes in. Black: fit it and it prints. The wrong colour: send it back to the supplier and hold again until the right one comes
+- Technician visited? Read their report, then check it from the print server (there's a new Print test page button). Their own test page doesn't prove the network: a new main board can put the printer on a new address, and a printer pulled out from the wall can lose its cable
+
 ## Day 22 — 2026-11-30
 - Holds come back: a ticket you rightly held because it was waiting on someone now comes back to your queue once they deliver, ready for you to finish
 - Access request with no approval from the data's owner? Hold it, and a minute or so later the owner or deputy approves it and it's back: ask what they need and grant it. Same for a licence the client has to approve buying, and a laptop that had to be ordered

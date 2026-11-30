@@ -212,6 +212,129 @@ func _follow_laptop(f: Dictionary) -> Dictionary:
 	}
 
 
+## Printer: what we held it for has arrived. Toner: the box is black (fit it, Done) or the supplier sent
+## the wrong colour (send it back and hold again; the right one comes next time). Vendor visit: the new fuser
+## fixed it ("clean"), or the technician left it unplugged ("cable"), or also replaced the main board, which
+## put it back to factory defaults on DHCP at a new address ("ip"). The player checks and finishes on the map.
+func _follow_printer(f: Dictionary) -> Dictionary:
+	var c: Dictionary = f.c
+	var net: Dictionary = f.net.duplicate(true)
+	net.done = []
+	var old: Dictionary = net.goal
+	var t: Dictionary = {}
+	for m in net.mfps:
+		if m.name == old.mfp:
+			t = m
+	var other: String = old.other
+	var case := ""
+	if f.fault == "toner_order":
+		case = demo.get("printer_back", "delivered" if rng.randf() < 0.65 else "wrong_toner")
+		if f.get("again", false) or not case in ["delivered", "wrong_toner"]:
+			case = "delivered"  # the supplier's second go is right
+	else:
+		case = demo.get("printer_back", _pick(["clean", "cable", "ip"]))
+		if not case in ["clean", "cable", "ip"]:
+			case = "clean"
+	var hold := case == "wrong_toner"
+	var hold_why := "the supplier sent the wrong colour, so it's still out of black toner"
+	var new_ip := ""
+	var ago := rng.randi_range(15, 45)  # minutes since the visit (relative: the desk clock isn't known here)
+	var when := "about %d min ago" % ago
+	t.jobs = rng.randi_range(3, 9)  # people printed to the other one meanwhile; a few sent new jobs this morning
+	t.oldest = rng.randi_range(10, 40)
+	t.last_job = "yesterday 16:%02d" % rng.randi_range(0, 59)
+	var colour := "black"
+	var report := ""
+	var subject := ""
+	var body := ""
+	match case:
+		"delivered", "wrong_toner":
+			colour = "black" if case == "delivered" else _pick(["cyan", "magenta", "yellow"])
+			net.delivery = {"colour": colour, "gone": false}
+			var again: bool = f.get("again", false)
+			net.changes.push_front(("Today:      the supplier's replacement for the wrong cartridge, for %s, delivered to reception" if again
+				else "Today:      toner for %s delivered to reception (ordered on the print contract)") % t.name)
+			subject = "Printer not printing (toner delivered)"
+			body = ("Back from hold: the supplier has sent a replacement for the wrong toner cartridge for %s. %s has the box." if again
+				else "Back from hold: the toner we ordered for %s has been delivered. %s has the box.") % [t.name, c.first]
+		_:
+			t.state = "ready"
+			t.black = rng.randi_range(40, 95)
+			report = {
+				"clean": "Fuser unit replaced. Test page printed OK from the front panel.",
+				"cable": "Fuser unit replaced; unit pulled out from the wall for access and put back. Test page printed OK from the front panel.",
+				"ip": "Fuser unit and main board replaced (board fault in the error log). Settings restored to factory defaults, device name re-entered. Test page printed OK from the front panel.",
+			}[case]
+			net.changes.push_front("Today, %s: vendor's technician visited %s. Report: \"%s\"" % [when, t.name, report])
+			subject = "Printer not printing (technician visited)"
+			body = "Back from hold: the print vendor's technician has been and says %s is fixed. %s wants to know it's printing before we close it." % [t.name, c.first]
+			match case:
+				"clean":
+					t.jobs = 0
+					t.last_job = "a few minutes ago"
+				"cable":
+					t.link = false
+					t.down_since = "%d min ago" % ago
+				"ip":
+					t.dhcp = true
+					t.mac = "02:5c:a1:%02x:%02x:%02x" % [rng.randi_range(16, 255), rng.randi_range(0, 255), rng.randi_range(0, 255)]  # new board, new MAC
+					var used := {}
+					for l in net.leases:
+						used[l.ip] = true
+					while new_ip == "" or used.has(new_ip):
+						new_ip = "192.168.10.%d" % rng.randi_range(100, 199)
+					t.ip = new_ip
+					net.leases.insert(rng.randi_range(0, net.leases.size()), {"ip": new_ip, "host": t.name, "mac": t.mac,
+						"reserved": false, "when": "leased %s" % when})
+	net.goal = {"fault": case, "mfp": t.name, "other": other, "new_ip": new_ip, "hold": hold, "hold_why": hold_why,
+		"need": "return", "visit": f.fault == "fuser"}
+	var look: String = ("The toner we ordered for %s has arrived. Open %s on the Network Map (T) and ask %s to read the label on the box before it goes in." % [t.name, t.name, c.first]
+		if f.fault == "toner_order" else
+		"The technician has been: read their report under Recent changes on the Network Map (T), then check %s from PRINT01 (its queue, ping, web page, test page)." % t.name)
+	var mean: String = {
+		"delivered": "The box says black: it's the right cartridge. %s stays out of black toner until it's fitted." % t.name,
+		"wrong_toner": "The box says %s, not black: the supplier sent the wrong cartridge, and %s is still out of black." % [colour, t.name],
+		"clean": "%s's queue is Ready, it answers ping and a test page comes out: the new fuser fixed it." % t.name,
+		"cable": "PRINT01 shows %s offline, and SW01 shows its port went down %s, during the visit: the technician moved it out from the wall." % [t.name, when],
+		"ip": "The new main board came with factory defaults and its own MAC address, so %s is back on DHCP at a new address: find it in FW01's leases." % t.name,
+	}[case]
+	var todo: String = {
+		"delivered": "Ask %s to fit the toner that arrived, check it prints (Print test page on PRINT01), then press Done." % c.first,
+		"wrong_toner": "Send the %s cartridge back to the supplier for a black one, then press Hold. People can print to %s meanwhile. Don't order another on the contract." % [colour, other],
+		"clean": "Nothing needs fixing: check it prints (Print test page on PRINT01), then press Done.",
+		"cable": "Ask %s to check its network cable at both ends, then press Done." % c.first,
+		"ip": "Change %s's port IP to %s, then Add reservation for its lease on FW01 so it can't move again. Then press Done." % [t.name, new_ip],
+	}[case]
+	var explain: String = {
+		"delivered": "Holding it was right, and now the black toner we ordered has arrived. Check the label, fit it, and the queue carries on by itself: nothing on the server needs touching.",
+		"wrong_toner": "The supplier sent %s toner instead of black, so %s still can't print. Cartridges are keyed by colour, so it won't fit the black slot. Report the wrong delivery so they collect it and send black (it's their mistake, not a new order), and hold again. Meanwhile people can print to %s." % [colour, t.name, other],
+		"clean": "The technician's new fuser fixed it: the queue is Ready, it answers ping and the test page prints, so close it. Their own test page from the front panel only proves the printer, not the network path, which is why it's worth checking from PRINT01.",
+		"cable": "The technician pulled %s out from the wall to replace the fuser and the network cable came out of the wall socket: SW01's port went down %s, during the visit. Their test page printed from the front panel, which doesn't need the network. Once the cable's back in, the queue prints." % [t.name, when],
+		"ip": "Replacing the main board restored factory defaults and brought a new MAC address, so %s went back to DHCP, FW01 treated it as a new device and gave it %s, while its queue still sends to %s. Their test page printed from the front panel, which doesn't use the network. Point the port at the new IP, then add a DHCP reservation for the new MAC so it can't move again. (Setting its old static address back on the printer would also work; here we keep it on DHCP with a reservation.)" % [t.name, new_ip, t.port_ip],
+	}[case]
+	var out := {
+		"priority": 3,
+		"subject": subject,
+		"body": body,
+		"info_title": "Call notes",
+		"info": "Caller:    %s, at the office, on the phone\nPrinter:   %s, shared from PRINT01 to all %d people here\nHeld for:  %s\nOther:     %s has been printing fine meanwhile" % [
+			c.user, t.name, net.users, "black toner (out, none spare)" if f.fault == "toner_order" else "the vendor (fuser fault E-542)", other],
+		"net": net,
+		"question": "On the Network Map tab (T): check it, finish the job, then close it here",
+		"options": [
+			"Done: it's printing again",
+			"Hold: it's waiting on the vendor or a part. Tell the client",
+		],
+		"answer": 1 if hold else 0,
+		"hints": [look, mean, todo],
+		"explain": explain,
+	}
+	if hold:  # the supplier sends the right one and it comes back again
+		out.fu = {"kind": "printer", "c": c.duplicate(), "net": f.net.duplicate(true), "fault": "toner_order", "again": true,
+			"waiting": "the supplier to send black toner"}
+	return out
+
+
 # ---------------------------------------------------------------- phishing
 ## Done in Toolbox > Mail Console: find the reported email in today's message trace, read its headers,
 ## then delete a phish from every mailbox and block what fits (the scammer's address, the attacker's
@@ -672,6 +795,7 @@ const FAULTS := ["job", "paused", "ip", "cable", "toner_spare", "toner_order", "
 
 func _make_printer(c: Dictionary) -> Dictionary:
 	var fault: String = _pick(FAULTS)
+	fault = demo.get("printer_fault", fault)  # the clip can pick the case it shows
 	var names: Array = PRINTERS.duplicate()
 	_shuffle(names)
 	var mins := rng.randi_range(20, 55)
@@ -767,7 +891,7 @@ func _make_printer(c: Dictionary) -> Dictionary:
 		"toner_order": "The cupboard's empty: order black toner on the print contract, then press Hold. People can use %s meanwhile." % other.name,
 		"fuser": "Log a service call with the print vendor, then press Hold. Urgent jobs can go to %s." % other.name,
 	}[fault]
-	return {
+	var out := {
 		"priority": 3,
 		"subject": "Printer not printing",
 		"body": "%s: \"Nothing's coming out of %s and accounts need invoices out today.\"" % [c.first, t.name],
@@ -784,6 +908,10 @@ func _make_printer(c: Dictionary) -> Dictionary:
 			clue, fix],
 		"explain": explain,
 	}
+	if hold:  # held right: the toner is delivered or the vendor's technician visits, and it comes back (follow_up)
+		out.fu = {"kind": "printer", "c": c.duplicate(), "net": net.duplicate(true), "fault": fault,
+			"waiting": "the black toner to be delivered" if fault == "toner_order" else "the print vendor's technician"}
+	return out
 
 
 # ---------------------------------------------------------------- network
