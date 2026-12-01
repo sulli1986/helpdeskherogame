@@ -73,6 +73,9 @@ func follow_up(t: Dictionary) -> Dictionary:
 	out.client = t.client
 	out.user = t.user
 	out.follow = true
+	for st in out.get("steps", []):  # later steps shuffle like make()'s do (a returning network ticket's Verify)
+		if st.has("options") and not st.has("net"):
+			_shuffle_options(st)
 	return out
 
 
@@ -919,6 +922,8 @@ func _make_printer(c: Dictionary) -> Dictionary:
 ## the commands the user runs in a simulated command prompt on their PC (scripts/terminal.gd) to find it. "term" holds the scenario the terminal plays out.
 func _make_network(c: Dictionary) -> Dictionary:
 	var v := rng.randi() % 3
+	if demo.has("net_fault"):
+		v = maxi(0, ["dns", "wan", "dhcp"].find(demo.net_fault))
 	var fault: String = ["dns", "wan", "dhcp"][v]
 	var host := "PC-%s" % c.sam.to_upper()
 	var ip := ("169.254.%d.%d" % [rng.randi_range(1, 254), rng.randi_range(1, 254)] if fault == "dhcp"
@@ -964,12 +969,12 @@ func _make_network(c: Dictionary) -> Dictionary:
 ## what broke; the map shows why (ISP status, modem lights, FW01's links, rules and log, DC01's forwarders,
 ## DHCP console, services and event log) and has the fixes, plus traps. Closed Fixed / Hold (ISP outage).
 func _network_fix(fault: String, term: Dictionary, c: Dictionary) -> Dictionary:
-	var sub := rng.randi() % 2
+	var sub: int = demo.get("net_sub", rng.randi() % 2)
 	var first: String = c.first
 	var net := {
 		"mode": "office", "caller": first, "domain": c.domain, "isp_eta": "%d:%02d" % [rng.randi_range(12, 15), [0, 15, 30, 45][rng.randi() % 4]],
 		"ref": "F%d" % rng.randi_range(100000, 999999), "public_ip": "198.51.100.%d" % rng.randi_range(2, 250),
-		"backup": rng.randf() < 0.5, "modem_power": true, "modem_read": false, "on_wan2": false, "reset": false,
+		"backup": demo.get("net_backup", rng.randf() < 0.5), "modem_power": true, "modem_read": false, "on_wan2": false, "reset": false,
 		"rules": [
 			{"name": "Guest Wi-Fi: block LAN", "note": "BLOCK  Guest Wi-Fi: block LAN   192.168.50.0/24 -> 192.168.1.0/24 any", "on": true, "culprit": false},
 			{"name": "Default: allow out", "note": "ALLOW  Default: allow out      192.168.1.0/24 -> any  any", "on": true, "culprit": false},
@@ -1049,7 +1054,7 @@ func _network_fix(fault: String, term: Dictionary, c: Dictionary) -> Dictionary:
 	net.changes = changes
 	net.log = fw_log
 	net.events = events
-	return {
+	var out := {
 		"name": "Fix",
 		"info_add": "\n--- Diagnosis done. Now find out why it broke, and fix it, on the Network Map tab ---\n",
 		"question": "On the Network Map tab (T): find out why and fix it, then close this step here",
@@ -1059,6 +1064,89 @@ func _network_fix(fault: String, term: Dictionary, c: Dictionary) -> Dictionary:
 		"explain": explain,
 		"net": net,
 	}
+	if net.goal.hold:  # the ISP outage: it comes back when the ISP says it's fixed (_follow_network)
+		out.fu = {"kind": "network", "c": c.duplicate(), "net": net.duplicate(true), "term": term.duplicate(true),
+			"waiting": "the ISP to restore the link"}
+	return out
+
+
+## Back from hold: the ISP has closed its outage fault as fixed, so the ticket returns to check the link
+## on the Network Map (we failed over to the 4G/5G backup when we held it, if the site has one), then
+## prove it from the caller's PC. "restored": WAN1 is back (fail back from the backup); "modem": the modem
+## kept its dead session from the outage and needs the power cycle the ISP's status page asks for;
+## "still": still down after that, so tell the ISP on the same fault and hold again (their next go works).
+func _follow_network(f: Dictionary) -> Dictionary:
+	var c: Dictionary = f.c
+	var first: String = c.first
+	var net: Dictionary = f.net.duplicate(true)
+	var again: bool = f.get("again", false)
+	var case: String = demo.get("net_back", _pick(["restored", "modem", "still"]))
+	if not case in ["restored", "modem", "still"]:
+		case = "restored"
+	if again and case == "still":
+		case = _pick(["restored", "modem"])  # the ISP's engineers have fixed this site's connection now
+	net.done = []
+	net.on_wan2 = net.backup  # held right means we failed over to the backup, if the site has one
+	net.modem_read = false
+	net.back = case
+	net.stuck = case != "restored"
+	net.cycled = false
+	net.reported = false
+	net.goal.hold = case == "still"
+	net.changes.push_front(("Today:      the ISP closed fault %s again: \"Reset this site's port on our network, service restored\"" if again
+		else "Today:      the ISP closed fault %s: \"Fibre repaired, area services restored\"") % net.ref)
+	if case == "restored":
+		net.log = ["WAN1: DHCP request to the ISP: no reply", "WAN1: DHCP lease from the ISP: %s" % net.public_ip]
+	else:
+		net.log = ["WAN1: DHCP request to the ISP: no reply", "WAN1: DHCP request to the ISP: no reply"]
+	var backup: bool = net.backup
+	var fb := ", then fail FW01 back to WAN1" if backup else ""
+	var look := "Read the ISP's status page, ask %s to read out the modem's lights, and check WAN1 on FW01." % first
+	var mean: String = {
+		"restored": "The modem's internet light is on and FW01's WAN1 has its public IP again: the ISP's fix reached this site.%s" % (
+			" But FW01's failover is manual, so the office is still on the metered 4G/5G backup." if backup else ""),
+		"modem": "The ISP's area is fixed, but the modem's internet light is still off and WAN1 has no public IP: the modem is still on the dead connection from the outage. The ISP's status page says what to do.",
+		"still": "The ISP's area is fixed, but the modem's internet light is still off and WAN1 has no public IP. If it's still off after the power cycle the ISP asks for, their fix didn't reach this site.",
+	}[case]
+	var todo: String = {
+		"restored": "Nothing to fix%s. Then press Fixed and prove it from %s's PC." % [": fail FW01 back to WAN1" if backup else "", first],
+		"modem": "Ask %s to power-cycle the modem (off for 30 seconds, then on)%s. Then press Fixed." % [first, fb],
+		"still": "Ask %s to power-cycle the modem; when the internet light stays off, tell the ISP it's still down on fault %s. %sThen press Hold." % [
+			first, net.ref, "Stay on the 4G/5G backup. " if backup else ""],
+	}[case]
+	var explain: String = {
+		"restored": "The ISP fixed the fault and WAN1 got its public IP back.%s Then prove it from the PC." % (
+			" FW01's failover is manual, so fail back to WAN1: the 4G/5G backup is metered and slower than the main link." if backup else ""),
+		"modem": "The ISP's fix was done, but the modem was still holding the dead connection from the outage, so its internet light stayed off. That's why the ISP's status page asks for a power cycle: off for 30 seconds and back on, and it connects again.%s" % (
+			" Then fail back from the metered 4G/5G backup, which is manual on FW01." if backup else ""),
+		"still": "The ISP closed the fault, but the internet light stayed off even after the power cycle, so their fix didn't reach this site. Tell them on the same fault reference so they reopen it rather than log a new one, and hold again.%s Factory-resetting anything won't help: the problem is on the ISP's side." % (
+			" The office stays on the 4G/5G backup meanwhile." if backup else ""),
+	}[case]
+	var out := {
+		"priority": 2 if backup else 1,
+		"subject": "The internet is down! (ISP says fixed)",
+		"body": "Back from hold: the ISP has closed fault %s as fixed. %s" % [net.ref,
+			"%s says the office is still on the backup link and wants to know it's sorted." % first if backup
+			else "%s wants to know it's really back before we close it." % first],
+		"info_title": "On the phone: %s, at the office (%s)" % [first, f.term.host],
+		"info": "Caller:    %s, at the office, on the phone\nISP fault: %s, logged when we held it, now closed by the ISP\nWhen held: %s\n" % [
+			c.user, net.ref, "on FW01's 4G/5G backup (WAN2), which we failed over to" if backup else "offline (no backup link on this site)"],
+		"term": f.term.duplicate(true),
+		"term_live": false,
+		"prompt": "C:\\Users\\%s>" % c.sam,
+		"net": net,
+		"step_name": "Check the link",
+		"question": "On the Network Map tab (T): check the link is really back, finish the job, then close this step here",
+		"options": ["Fixed: test it from %s's PC" % first, "Hold: it's still waiting on the ISP. Tell them it's still down"],
+		"answer": 1 if case == "still" else 0,
+		"hints": [look, mean, todo],
+		"explain": explain,
+		"steps": [_network_verify("wan", first)],
+	}
+	if case == "still":  # the ISP's engineers fix this site's connection, and it comes back again
+		out.fu = {"kind": "network", "c": c.duplicate(), "net": f.net.duplicate(true), "term": f.term.duplicate(true), "again": true,
+			"waiting": "the ISP's engineers to fix this site's connection"}
+	return out
 
 
 ## Step 3 of a network ticket: back on the PC's command prompt (now healed), prove the fix worked.

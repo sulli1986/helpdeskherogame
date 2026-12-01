@@ -247,6 +247,7 @@ func answer(i: int) -> void:
 			current.explain = "%s.\n%s" % [".\n".join(problems), current.explain]
 		elif held and current.has("fu"):  # waiting on someone: it comes back when they deliver
 			_put_on_hold(current)
+			current.parked = true  # a held step ends the ticket for now: its later steps come back with it
 		current.acct_ok = problems.is_empty()
 		_resolve(problems.is_empty(), i)
 		return
@@ -367,7 +368,7 @@ func show_tab(name: String) -> void:
 
 func _resolve(ok: bool, i: int) -> void:
 	_answered = true
-	var more: bool = ok and not current.get("steps", []).is_empty()  # right, but there's another step
+	var more: bool = ok and not current.get("steps", []).is_empty() and not current.get("parked", false)  # right, but there's another step
 	if not more:
 		solved += 1
 	var pay := 0
@@ -413,6 +414,10 @@ func _advance_step(t: Dictionary) -> void:
 		t.term.fault = st.term_fault
 	for k in ["question", "explain"]:
 		t[k] = st[k]
+	if st.has("fu"):  # held right at this step, it comes back later (an ISP outage)
+		t.fu = st.fu
+	else:
+		t.erase("fu")
 	if st.has("net"):  # this step is worked on the Network Map, then closed Fixed / Hold
 		t.net = st.net
 	else:

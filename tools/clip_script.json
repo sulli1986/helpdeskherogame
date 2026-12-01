@@ -1,20 +1,20 @@
 {
- "day": 23,
+ "day": 24,
  "lines": [
   {
-   "text": "New today: printers come back from hold."
+   "text": "New today: internet outages come back from hold."
   },
   {
-   "text": "A fuser fault is hardware, so we log it with the vendor and hold.",
-   "at": 3.4
+   "text": "The provider says it's fixed, but the modem's internet light is still off.",
+   "at": 4.2
   },
   {
-   "text": "The technician has been, but the new board took a new address.",
-   "at": 12.8
+   "text": "Power-cycle the modem, then fail back from the backup link.",
+   "at": 8.6
   },
   {
-   "text": "Reserve it, point the queue at it, and the test page prints.",
-   "at": 19.6
+   "text": "Prove it from the caller's computer, and close it.",
+   "at": 18.6
   }
  ]
 }

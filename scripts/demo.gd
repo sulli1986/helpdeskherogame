@@ -57,14 +57,21 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 23: a printer with a fuser fault is logged with the vendor and held; the technician visits,
-	# it comes back, and the new main board put it on a new DHCP address: re-point and reserve it.
+	# Day 24: an ISP outage we held (failed over to 4G/5G) comes back when the ISP says it's fixed:
+	# the modem needs a power cycle, then fail back to WAN1 and prove it from the PC.
 	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the one ticket
-	desk.follow_scale = 200.0  # back from hold in under a second instead of a minute or more
-	desk.gen_demo = {"printer_fault": "fuser", "printer_back": "ip"}
-	desk.first_kind = "printer"
+	desk.gen_demo = {"net_fault": "wan", "net_sub": 0, "net_backup": true, "net_back": "modem"}
+	desk.first_kind = "network"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
+	# Skip the diagnosis and hold (seen on Days 4 and 14): the ticket starts on hold, back in a moment.
+	var t0: Dictionary = desk.queue[0]
+	var held: Dictionary = t0.steps[0].duplicate()
+	held.merge({"kind": t0.kind, "client": t0.client, "user": t0.user, "id": t0.id, "subject": t0.subject})
+	desk._remove(t0)
+	desk._show_ticket({})
+	desk.waiting.append({"t": held, "left": 1.6, "what": held.fu.waiting})
+	desk._update_hold_label()
 	desk.elapsed = 150.0  # late morning
 	desk.solved = 3
 	desk.correct = 3
@@ -104,6 +111,8 @@ func _process(delta: float) -> void:
 		_typing = ["ping 1.1.1.1", "nslookup google.com"]
 		if desk.current.get("step_no", 1) > 1:  # Day 6: the verify step: prove the fix from the PC
 			_typing = ["ipconfig /renew", "ping 1.1.1.1"] if desk.current.term.fault == "renew" else ["nslookup google.com", "ping 1.1.1.1"]
+			if desk.current.get("follow", false):  # Day 24: the link is back: out past the router
+				_typing = ["ping 1.1.1.1", "tracert 1.1.1.1"]
 		_typed = ""
 		_step_t = 0.3
 	elif not _typing.is_empty():
@@ -365,6 +374,9 @@ func _plan_net(t: Dictionary) -> void:
 func _plan_office(t: Dictionary) -> void:
 	var nm: Node = desk._net
 	var goal: Dictionary = t.net.goal
+	if t.get("follow", false):
+		_plan_isp_back(t)
+		return
 	var key: String = "%s%d" % [goal.fault, goal.sub]
 	var dev: String = {"dns0": "DC01", "dns1": "FW01", "wan0": "ISP", "wan1": "MODEM", "dhcp0": "DC01", "dhcp1": "DC01"}[key]
 	_plan = [[desk.show_tab.bind("net"), 1.4]]                # the map: DC01 has a warning
@@ -381,6 +393,25 @@ func _plan_office(t: Dictionary) -> void:
 		_plan.append([nm.act.bind(f, dev), 0.1])
 		_plan.append([_scroll_to_end if key != "dns1" else func() -> void: _scroll_to(nm.focus), 1.6])
 	_plan.append([desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + 1.0])
+
+
+## Day 24: back from hold after an ISP outage: the ISP says it's fixed, but the modem's internet light
+## is off; power-cycle it, see WAN1 come back on FW01, fail back from the 4G/5G backup, close it.
+func _plan_isp_back(t: Dictionary) -> void:
+	var nm: Node = desk._net
+	var n: Dictionary = t.net
+	_plan = [[desk.show_tab.bind("net"), 1.3],
+		[nm.select.bind("ISP"), 0.1], [func() -> void: _scroll_to(nm.focus), 2.2],      # RESOLVED: power-cycle if still off
+		[nm.select.bind("MODEM"), 0.1], [func() -> void: _scroll_to(nm.focus), 0.4],
+		[nm.read_modem, 1.6]]                                                            # internet OFF
+	if n.back != "restored":
+		_plan.append_array([[nm.act.bind("modem_cycle", "MODEM"), 0.1], [_scroll_to_end, 1.9]])
+	if n.back == "still":
+		_plan.append_array([[nm.select.bind("ISP"), 0.1], [nm.act.bind("isp_still", "ISP"), 0.1], [_scroll_to_end, 1.6]])
+	elif n.backup:
+		_plan.append_array([[nm.select.bind("FW01"), 0.1], [func() -> void: _scroll_to(nm.focus), 1.3],  # WAN1 up, WAN2 active
+			[nm.act.bind("failback", "FW01"), 0.1], [_scroll_to_end, 1.5]])
+	_plan.append([desk.answer.bind(1 if n.goal.hold else 0), RESULT_TIME + 1.0])
 
 
 ## Day 19: seconds to watch a question on the Messages tab: the caller's typing, then time to read the reply.

@@ -29,24 +29,12 @@ func _init() -> void:
 		for i in PER_KIND:
 			var t: Dictionary = g.make(kind)
 			_check(kind, t)
-			var held: Dictionary = t
-			for depth in 3:  # On hold: only a rightly held ticket comes back, and the follow-up must be doable
-				if not held.has("fu"):
-					break
-				if held.answer != held.options.size() - 1:
-					_fail(kind, "a ticket that shouldn't be held has a follow-up")
-				var fu: Dictionary = g.follow_up(held)
-				if fu.is_empty():
-					_fail(kind, "follow-up is empty")
-					break
-				follow_ups += 1
-				_check(kind, fu)
-				if fu.answer != 0 and not fu.has("fu"):
-					_fail(kind, "a follow-up held again must come back again")
-				if fu.has("fu") and depth > 0:
-					_fail(kind, "follow-ups keep coming back")
-				answers["fu:" + str(fu.get("net", {}).get("goal", {}).get("fault", fu.answer))] = true
-				held = fu
+			_follow_chain(g, kind, t, answers)
+			for st in t.get("steps", []):  # a later step held right comes back too (an ISP outage)
+				if st.has("fu"):
+					var sh: Dictionary = st.duplicate()
+					sh.merge({"kind": t.kind, "client": t.client, "user": t.user})
+					_follow_chain(g, kind, sh, answers)
 			if t.has("options") and t.has("answer") and t.answer >= 0 and t.answer < t.options.size():
 				answers[t.options[t.answer]] = true
 			if t.has("acct"):  # Toolbox work: what has to be done in the tool must vary too
@@ -65,6 +53,29 @@ func _init() -> void:
 		_fail("all", "no ticket ever comes back from hold")
 	print("tickets: %d kinds x %d (+%d back from hold), %d failure(s)" % [T.KINDS.size(), PER_KIND, follow_ups, fails])
 	quit(1 if fails > 0 else 0)
+
+
+## On hold: only a rightly held ticket comes back, and the follow-up must be doable.
+func _follow_chain(g, kind: String, t: Dictionary, answers: Dictionary) -> void:
+	var held: Dictionary = t
+	for depth in 3:
+		if not held.has("fu"):
+			break
+		if held.answer != held.options.size() - 1:
+			_fail(kind, "a ticket that shouldn't be held has a follow-up")
+		var fu: Dictionary = g.follow_up(held)
+		if fu.is_empty():
+			_fail(kind, "follow-up is empty")
+			break
+		follow_ups += 1
+		_check(kind, fu)
+		if fu.answer != 0 and not fu.has("fu"):
+			_fail(kind, "a follow-up held again must come back again")
+		if fu.has("fu") and depth > 0:
+			_fail(kind, "follow-ups keep coming back")
+		var gl: Dictionary = fu.get("net", {}).get("goal", {})
+		answers["fu:" + str(fu.net.get("back", gl.fault) if fu.has("net") else fu.answer)] = true
+		held = fu
 
 
 func _check(kind: String, t: Dictionary) -> void:
@@ -141,7 +152,10 @@ func _check(kind: String, t: Dictionary) -> void:
 		_check_bench(kind, t)
 		for lt in t.bench.laptops:
 			text += " " + " ".join([lt.asset, lt.model, lt.cpu, lt.state, lt.notes, lt.user]).to_lower()
-	if t.has("net"):
+	if t.has("net") and t.net.get("mode", "") == "office":  # back from hold: an ISP outage the ISP says is fixed
+		_check_back(kind, t)
+		text += " " + " ".join(t.net.changes + t.net.log).to_lower()
+	elif t.has("net"):
 		_check_net(kind, t)
 		text += " " + " ".join(t.net.changes).to_lower()
 	if t.has("term"):
@@ -340,6 +354,71 @@ func _check_office(kind: String, st: Dictionary) -> void:
 		O.apply(cheat, "rule_off", "Servers: HTTPS out only")
 		if O.check(cheat, false).is_empty():
 			_fail(kind, "office: disabling the lockdown rule was accepted")
+
+
+## Back from hold, an ISP outage (Tickets._follow_network): the right finish passes (and the other close
+## doesn't), the untouched network fails unless there's nothing to do, skipping any part is caught, the
+## harmful moves are caught and harmless checks aren't.
+func _check_back(kind: String, t: Dictionary) -> void:
+	var O = load("res://scripts/netmap_office.gd")
+	var n: Dictionary = t.net
+	var hold: bool = n.goal.hold
+	var key: String = n.back
+	if t.options.size() != 2 or t.answer != (1 if hold else 0) or hold != (key == "still"):
+		_fail(kind, "back: options must be Fixed / Hold, answer matching the case (%s)" % key)
+	if not n.backup and n.on_wan2:
+		_fail(kind, "back: on a backup link the site doesn't have")
+	var fix: Array = {"restored": [], "modem": ["modem_cycle"], "still": ["modem_cycle", "isp_still"]}[key]
+	if n.backup and key != "still":
+		fix.append("failback")
+	if O.check(n, not hold).is_empty():
+		_fail(kind, "back: untouched network closed the wrong way judged right (%s)" % key)
+	if not fix.is_empty() and O.check(n, hold).is_empty():
+		_fail(kind, "back: untouched network judged right (%s)" % key)
+	var ok: Dictionary = n.duplicate(true)
+	for f in fix:
+		O.apply(ok, f, "")
+	if not O.check(ok, hold).is_empty() or O.check(ok, not hold).is_empty():
+		_fail(kind, "back: the right finish doesn't pass (%s): %s" % [key, str(O.check(ok, hold))])
+		return
+	if not hold and O.why_not(ok) != "":
+		_fail(kind, "back: still broken after the fix (%s)" % key)
+	if key == "still" and O.wan1_up(ok):
+		_fail(kind, "back: WAN1 came up when the ISP's fix didn't reach the site")
+	for skip in fix:  # every part is needed
+		var half: Dictionary = n.duplicate(true)
+		for f in fix:
+			if f != skip:
+				O.apply(half, f, "")
+		if O.check(half, hold).is_empty():
+			_fail(kind, "back: skipping %s wasn't caught (%s)" % [skip, key])
+	if key == "still":  # telling the ISP before the power cycle they ask for doesn't count
+		var early: Dictionary = n.duplicate(true)
+		O.apply(early, "isp_still", "")
+		O.apply(early, "modem_cycle", "")
+		if O.check(early, true).is_empty():
+			_fail(kind, "back: reporting before the power cycle was accepted")
+	var bad: Array = [["factory", ""], ["scope_dns", ""]]
+	for r in n.rules:
+		bad.append(["rule_off", r.name])
+	if key != "still":
+		bad.append(["isp_still", ""])
+	elif n.backup:
+		bad.append(["failback", ""])
+	for b in bad:
+		var w: Dictionary = n.duplicate(true)
+		for f in fix:
+			O.apply(w, f, "")
+		O.apply(w, b[0], b[1])
+		if O.check(w, hold).is_empty():
+			_fail(kind, "back: harmful %s wasn't caught (%s)" % [str(b), key])
+	for a in ["restart_fw", "clear_cache", "modem_check", "modem_cycle"]:
+		var h: Dictionary = n.duplicate(true)
+		for f in fix:
+			O.apply(h, f, "")
+		O.apply(h, a, "")
+		if not O.check(h, hold).is_empty():
+			_fail(kind, "back: harmless %s was judged wrong (%s): %s" % [a, key, str(O.check(h, hold))])
 
 
 ## Toolbox > Accounts tickets: options are Done / Hold; the goal must be reachable in the tool and

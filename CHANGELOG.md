@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 24 — 2026-12-02
+- ISP outages come back from hold: once the ISP says the internet is fixed, the ticket is back in your queue to check it really is
+- Read the ISP's status page, ask the caller for the modem's lights and check the firewall's main link. Still no internet light? Power-cycle the modem, as the ISP asks. Then fail back from the 4G/5G backup and prove it from the caller's PC
+- Still down after the power cycle? The ISP's fix didn't reach this office: tell them on the same fault reference and hold again. Don't fail back to a dead link
+
 ## Day 23 — 2026-12-01
 - Printers come back from hold: once the toner you ordered arrives or the vendor's technician has been, the printer ticket is back in your queue to finish on the Network Map
 - Toner delivered? Ask the caller to read the box before it goes in. Black: fit it and it prints. The wrong colour: send it back to the supplier and hold again until the right one comes

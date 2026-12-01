@@ -8,16 +8,36 @@ extends RefCounted
 ##        on_wan2, reset, rules: [{name, note, on, culprit}], allow_dns, fwd: [ip], fwd_ok,
 ##        dhcp_running, recovery, authorized, scope_dns, changes: [String], log: [String],
 ##        events: [String], done: [act], goal: {fault ("dns"/"wan"/"dhcp"), sub (0/1), hold}}
+## Back from hold (Tickets._follow_network, an ISP outage the ISP now says is fixed) adds: back
+## ("restored" / "modem" / "still"), stuck (the modem kept its dead session until power-cycled), cycled, reported.
 ## act = {act, dev}: isp_fault / modem_check / failover / restart_fw / factory / rule_off (dev = rule name) /
-##       allow_dns / set_fwd / clear_cache / authorize / scope_dns / start_dhcp / recovery
+##       allow_dns / set_fwd / clear_cache / authorize / scope_dns / start_dhcp / recovery /
+##       back from hold only: modem_cycle / isp_still / failback
 
 const UI := preload("res://scripts/ui.gd")
 const GOOD_FWD := ["1.1.1.1", "8.8.8.8"]
 
 
-## The office's main link (WAN1) works: the modem has power, the ISP isn't down, the router has its config.
+## The office's main link (WAN1) works: the modem has internet and the router has its config.
 static func wan1_up(n: Dictionary) -> bool:
-	return n.modem_power and not (n.goal.fault == "wan" and n.goal.sub == 0) and not n.reset
+	return modem_internet(n) and not n.reset
+
+
+## The ISP's service to the office is down: the area outage, and after it the case where their fix
+## didn't reach this site ("still").
+static func isp_out(n: Dictionary) -> bool:
+	return n.goal.fault == "wan" and n.goal.sub == 0 and n.get("back", "") in ["", "still"]
+
+
+## The modem's internet light: it has power, the ISP's service reaches it, and it isn't stuck on the
+## dead session it kept from the outage.
+static func modem_internet(n: Dictionary) -> bool:
+	return n.modem_power and not isp_out(n) and not n.get("stuck", false)
+
+
+## Back from hold: the ISP says the outage is fixed (see Tickets._follow_network).
+static func back(n: Dictionary) -> bool:
+	return n.get("back", "") != ""
 
 
 ## Traffic gets out to the internet, over WAN1 or the 4G/5G backup.
@@ -63,7 +83,31 @@ static func apply(n: Dictionary, what: String, dev: String) -> String:
 				msg = "%s: \"It's plugged in and the power light's on. Cable's in firmly.\"" % who
 		"failover":
 			n.on_wan2 = true
-			msg = "FW01 now sends internet traffic over WAN2 (4G/5G backup). It fails back to WAN1 by itself once WAN1 is up."
+			msg = "FW01 now sends internet traffic over WAN2 (4G/5G backup). Failover is manual on FW01, so it stays on WAN2 until someone fails it back."
+		"failback":
+			n.on_wan2 = false
+			msg = ("FW01 sends internet traffic over WAN1 again. WAN2 is back on standby." if wan1_up(n)
+				else "FW01 switched back to WAN1, but WAN1 has no internet: the office is offline now.")
+		"modem_cycle":
+			var was := wan1_up(n)
+			n.cycled = true
+			n.stuck = false
+			if isp_out(n):
+				msg = "%s: \"Off at the wall, counted to thirty, back on... Power's on, line's on, but the internet light is still off.\"" % who
+			elif was:
+				msg = "%s: \"Off for thirty seconds and back on. It came back just as it was: internet light's on.\"" % who
+			else:
+				msg = "%s: \"Off at the wall, counted to thirty, back on... The internet light has just come on!\" FW01's WAN1 gets its public IP from the ISP again." % who
+				n.log.append("WAN1: DHCP lease from the ISP: %s" % n.public_ip)
+		"isp_still":
+			if wan1_up(n):
+				n.reported = true
+				msg = "Told the ISP on fault %s that it's still down. Their tests show the line up and passing traffic, and they'll charge for a technician visit if no fault is found." % n.ref
+			elif not n.get("cycled", false):
+				msg = "The ISP asks you to power-cycle the modem first (off for thirty seconds, then on) and call back if it's still down. Nothing logged yet."
+			else:
+				n.reported = true
+				msg = "Reported on fault %s: still down after a modem power cycle. The ISP has reopened it: their engineers will check this site's connection on their network and update the fault." % n.ref
 		"restart_fw":
 			msg = "FW01 restarted: everyone dropped off for three minutes, then it came back exactly as it was."
 		"factory":
@@ -124,6 +168,8 @@ static func check(n: Dictionary, held: bool) -> Array:
 		out.append("Logged a fault with the ISP, but their service was fine: that wastes their time and can mean a charge for a technician visit")
 	if did.has("failover") and goal.fault != "wan":
 		out.append("Moved the office onto the metered 4G/5G backup while the main link was fine")
+	if back(n):
+		return _check_back(n, held) + out
 	if isp_down:
 		if not did.has("isp_fault"):
 			out.push_front("The ISP hasn't been told: log the fault so you're on their list and get an ETA")
@@ -143,6 +189,33 @@ static func check(n: Dictionary, held: bool) -> Array:
 
 
 ## Why the office still can't get online ("" = working).
+## Back from hold: the ISP closed its outage fault. "restored": the link is back (fail back from the
+## backup); "modem": the modem kept its dead session and needs a power cycle first; "still": even after
+## the power cycle it's down at this site, so tell the ISP on the same fault and hold again.
+static func _check_back(n: Dictionary, held: bool) -> Array:
+	var out: Array = []
+	if n.reset:
+		return out  # the factory reset is reported on its own
+	if n.back == "still":
+		if not n.reported:
+			out.append("The ISP thinks it's fixed and doesn't know it's still down here: %s fault %s, so they reopen it" % [
+				"they ask for a modem power cycle first, then tell them on" if not n.get("cycled", false) else "tell them on", n.ref])
+		if n.backup and not n.on_wan2:
+			out.push_front("The office is offline: FW01 is back on WAN1, which still has no internet. Stay on the 4G/5G backup until the ISP fixes it")
+		if not held and out.is_empty():
+			out.push_front("Closed it as fixed, but WAN1 still has no internet: the ISP's fix didn't reach this site. Hold it until they sort it out")
+		return out
+	if n.reported:
+		out.append("Told the ISP it's still down when WAN1 was working: that wastes their time and can mean a charge for a technician visit")
+	if not wan1_up(n):
+		out.push_front("It isn't fixed: WAN1 still has no internet. The ISP's status page says what to do when the service doesn't come back: power-cycle the modem")
+	elif n.on_wan2:
+		out.push_front("The office is still on the metered 4G/5G backup: WAN1 is back, so fail back to it (failover is manual on FW01)")
+	elif held:
+		out.push_front("Held it, but the link is back: prove it from %s's PC and close it" % n.caller)
+	return out
+
+
 static func why_not(n: Dictionary) -> String:
 	if n.reset:
 		return "FW01 was factory-reset and has no configuration"
@@ -171,10 +244,12 @@ static func devices(n: Dictionary) -> Array:
 		wan = "factory defaults: no config"
 	elif not wan1_up(n):
 		wan = "WAN1 DOWN" + ("  ·  on 4G/5G backup" if n.on_wan2 else "")
+	elif n.on_wan2:
+		wan = "WAN1 up  ·  traffic still on 4G/5G backup"
 	var dc_bad: bool = not dhcp_ok(n) or (online(n) and not dns_ok(n))
 	return [["ISP", "The client's internet provider  ·  status page, faults", 0],
 		["MODEM", "ISP modem in the network cabinet  ·  %s can see it" % n.caller, 0 if wan1_up(n) or n.reset else 2],
-		["FW01", "Router + firewall (192.168.1.1)  ·  %s" % wan, 0 if online(n) and wan1_up(n) else (1 if online(n) else 2)],
+		["FW01", "Router + firewall (192.168.1.1)  ·  %s" % wan, 0 if online(n) and wan1_up(n) and not n.on_wan2 else (1 if online(n) else 2)],
 		["DC01", "Domain controller (192.168.1.10)  ·  DNS + DHCP", 1 if dc_bad else 0]]
 
 
@@ -182,10 +257,15 @@ static func build(nm: Node, v: VBoxContainer, dev: String) -> void:
 	var n: Dictionary = nm.net
 	var on: bool = nm._enabled
 	if dev in ["FW01", "DC01"] and n.goal.fault == "wan":
-		UI.wrap(UI.label(v, "The office is offline, so you can't remote in: %s is at the office logged in to it, reading it out and clicking what you say." % n.caller, 13, nm.SAY))
+		UI.wrap(UI.label(v, ("%s is at the office, logged in to it, reading it out and clicking what you say." % n.caller
+			if back(n) else "The office is offline, so you can't remote in: %s is at the office logged in to it, reading it out and clicking what you say." % n.caller), 13, nm.SAY))
 	match dev:
 		"ISP":
 			UI.label(v, "ISP  ·  service status and faults", 14, UI.TEXT)
+			if back(n):
+				nm._mono(v, "Service status page, the client's area:\nRESOLVED: fibre repaired, business services restored.\nStill offline? Turn your modem off for 30 seconds, then on again.\nStill down after that? Call us quoting your fault reference.\n\nYour fault %s: closed by the ISP as fixed" % n.ref)
+				nm._button(v, "Tell the ISP it's still down here, on fault %s (a technician visit is charged if no fault is found)" % n.ref, nm.act.bind("isp_still", "ISP"), on)
+				return
 			nm._mono(v, "Service status page, the client's area:\n%s" % (
 				"OUTAGE: fibre cut affecting business services. Engineers on site, estimated fix %s" % n.isp_eta
 				if n.goal.fault == "wan" and n.goal.sub == 0 else "No known issues"))
@@ -198,10 +278,12 @@ static func build(nm: Node, v: VBoxContainer, dev: String) -> void:
 				var lights := "Power on, line on, internet on"
 				if not n.modem_power:
 					lights = "All lights off"
-				elif n.goal.fault == "wan" and n.goal.sub == 0:
+				elif not modem_internet(n):
 					lights = "Power on, line on, internet OFF"
 				nm._mono(v, "Lights:  %s\nPower:   its own power adapter, on the power strip under the shelf\n         (FW01, DC01 and the switch are on the UPS)" % lights)
 			nm._button(v, "Ask %s to check the modem's power and cable" % n.caller, nm.act.bind("modem_check", "MODEM"), on)
+			if back(n):
+				nm._button(v, "Ask %s to power-cycle the modem (off at the wall for 30 seconds, then on)" % n.caller, nm.act.bind("modem_cycle", "MODEM"), on)
 		"FW01":
 			_fw(nm, v, n, on)
 		"DC01":
@@ -216,7 +298,7 @@ static func _fw(nm: Node, v: VBoxContainer, n: Dictionary, on: bool) -> void:
 	var w1 := "WAN1  (to the ISP modem)   Link: up   Public IP: %s" % n.public_ip
 	if not n.modem_power:
 		w1 = "WAN1  (to the ISP modem)   Link: DOWN (no carrier)"
-	elif n.goal.fault == "wan" and n.goal.sub == 0:
+	elif not wan1_up(n):
 		w1 = "WAN1  (to the ISP modem)   Link: up   Public IP: none (no reply from the ISP)"
 	var lines: Array = [w1]
 	if n.backup:
@@ -231,6 +313,8 @@ static func _fw(nm: Node, v: VBoxContainer, n: Dictionary, on: bool) -> void:
 	v.add_child(row)
 	if n.backup and not n.on_wan2:
 		nm._button(row, "Fail over to WAN2", nm.act.bind("failover", "FW01"), on)
+	if n.backup and n.on_wan2 and back(n):
+		nm._button(row, "Fail back to WAN1", nm.act.bind("failback", "FW01"), on)
 	nm._button(row, "Restart FW01", nm.act.bind("restart_fw", "FW01"), on)
 	nm._button(row, "Factory-reset FW01", nm.act.bind("factory", "FW01"), on)
 	UI.label(v, "Outbound rules (top to bottom, first match wins)", 13, UI.MUTED)
