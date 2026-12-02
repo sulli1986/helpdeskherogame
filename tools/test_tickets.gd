@@ -449,7 +449,9 @@ func _check_acct(kind: String, t: Dictionary) -> void:
 	if A.check(a, true).is_empty() != a.goal.hold or A.check(a, false).is_empty():
 		_fail(kind, "untouched directory judged wrongly")
 	var b: Dictionary = a.duplicate(true)
-	if not a.goal.hold:  # do exactly what the goal asks, then Done must pass and Hold must not
+	if a.get("leaver", false):
+		_check_leaver(kind, t)
+	elif not a.goal.hold:  # do exactly what the goal asks, then Done must pass and Hold must not
 		for u in b.users:
 			if u.sam == a.goal.sam:
 				if a.goal.unlock:
@@ -883,3 +885,78 @@ func _check_security(kind: String, a: Dictionary) -> void:
 	if A.check(other, false).is_empty():
 		_fail(kind, "changing a colleague's account wasn't caught")
 
+
+
+## Leaver tickets: the request's asks match the case; the full offboarding passes (and Hold doesn't);
+## every missed or harmful step on top of it is caught; and on a hold, touching the leaver is caught.
+func _check_leaver(kind: String, t: Dictionary) -> void:
+	var A = load("res://scripts/accounts.gd")
+	var a: Dictionary = t.acct
+	var goal: Dictionary = a.goal
+	var tu: Dictionary = {}
+	var du: Dictionary = {}
+	for u in a.users:
+		for k in ["blocked", "revoked", "deleted", "sessions", "mbx"]:
+			if not u.has(k):
+				_fail(kind, "leaver: user missing '%s'" % k)
+				return
+		if u.sam == goal.sam:
+			tu = u
+		if u.sam == goal.get("delegate", ""):
+			du = u
+	if du.is_empty() or du.sam == tu.sam or du.name.get_slice(" ", 0) == tu.name.get_slice(" ", 0):
+		_fail(kind, "leaver: the delegate must be a colleague who isn't the leaver or their namesake")
+		return
+	if tu.licence == "None" or tu.mbx.gb >= 50.0:
+		_fail(kind, "leaver: the mailbox must be licensed and under 50 GB")
+	var needs: int = 0
+	for q in t.chat.asks:
+		if q.need:
+			needs += 1
+	if needs != (0 if goal.hold else 2) or not du.name in t.chat.asks[0].a:
+		_fail(kind, "leaver: the Messages asks don't match the case")
+	var solve := func() -> Dictionary:
+		var b: Dictionary = a.duplicate(true)
+		for u in b.users:
+			if u.sam == goal.sam:
+				u.blocked = true
+				u.revoked = true
+				u.sessions = []
+				u.mbx.type = "Shared"
+				u.mbx.delegates = [goal.delegate]
+				if goal.reply:
+					u.mbx.reply = "set"
+					u.mbx.reply_to = goal.delegate
+				u.licence = "None"
+		return b
+	var done: Dictionary = solve.call()
+	if goal.hold:
+		if A.check(done, true).is_empty() or A.check(done, false).is_empty():
+			_fail(kind, "leaver: offboarding on a hold wasn't caught")
+		return
+	if not A.check(done, false).is_empty() or A.check(done, true).is_empty():
+		_fail(kind, "leaver: the full offboarding doesn't pass: %s" % str(A.check(done, false)))
+	var other: String = ""
+	for u in a.users:
+		if u.sam != goal.sam and u.sam != goal.delegate:
+			other = u.sam
+	var harms := [
+		func(u): u.blocked = false,
+		func(u): u.revoked = false,
+		func(u): u.mbx.type = "User",
+		func(u): u.licence = tu.licence,
+		func(u): u.mbx.delegates = [],
+		func(u): u.mbx.delegates = [other],
+		func(u): u.mbx.delegates.append(other),
+		func(u): u.deleted = true,
+		func(u): u.mbx.reply = "" if goal.reply else "set",
+	]
+	if goal.reply:
+		harms.append(func(u): u.mbx.reply_to = other)
+	for i in harms.size():
+		var b: Dictionary = solve.call()
+		for u in b.users:
+			if u.sam == goal.sam:
+				harms[i].call(u)
+		if A.check(b, false).is_empty():
+			_fail(kind, "leaver: harmful or missed step %d wasn't caught" % i)

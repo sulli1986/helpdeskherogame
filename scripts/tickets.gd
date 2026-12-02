@@ -13,7 +13,7 @@ extends RefCounted
 ## New ticket types: add a _make_<kind>() and list it in KINDS. Keep answers technically right;
 ## the players are often real IT people.
 
-const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop"]
+const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver"]
 
 const CLIENTS := [
 	["Greenfield Wines", "greenfieldwines.com"],
@@ -724,6 +724,7 @@ static func wiki_page(client: String) -> Dictionary:
 		"procedures": [
 			"Access to a share: only that data's owner or their deputy (below) can approve it, in writing in the PSA. Nobody else can: not a line manager, a team leader, or another department's owner. Grant the least access that does the job.",
 			"Identity checks before you act on a caller's request (unlock or reset their password, change their MFA, read out a BitLocker key): call back on the mobile on file in Accounts, never on a number the caller gives you. Containing a compromised account (reset the password, revoke sessions, remove the attacker's methods) doesn't wait for a callback: do it straight away.",
+			"Leavers: only the Managing Director or the HR Manager can ask us to close a staff account, in the PSA. Do it once their last day is over (straight away if they're being let go): block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give whoever the requester names Full Access, then remove the licence. Never delete the account: the shared mailbox lives on it.",
 			"Supplier bank details: never change them because of an email. The client's accounts team confirms by phoning the supplier on the number already in their accounting system.",
 		],
 	}
@@ -1305,6 +1306,196 @@ func _make_licence(c: Dictionary) -> Dictionary:
 		out.fu = {"kind": "licence", "c": c.duplicate(), "mgr": mgr, "sku": sku, "tier": tier, "acct": acct.duplicate(true),
 			"needs": needs, "why": why, "waiting": "%s to approve buying a %s licence" % [mgr, short]}
 	return out
+
+
+# ---------------------------------------------------------------- leaver (offboarding)
+## Done in Toolbox > Accounts (acct.leaver) after checking the Client Wiki and asking on Messages: only
+## the Managing Director or the HR Manager can ask us to close an account. Once the leaver's last day is
+## over (or straight away if they're being let go): block sign-in, revoke sessions, convert the mailbox
+## to shared while it's still licensed, give the person the requester names Full Access, add an automatic
+## reply only if they want one, then remove the licence. Never delete the account. Not authorised, or
+## their last day is still to come: change nothing and hold (an unauthorised one comes back confirmed).
+const LEAVER_JOBS := ["Accounts", "Reception", "Project Lead", "Designer", "Admin Officer", "Sales"]
+
+
+func _make_leaver(c: Dictionary) -> Dictionary:
+	var wiki := wiki_page(c.client)
+	var guard := 0
+	while c.user in wiki.people and guard < 200:  # the leaver isn't on the client's wiki page
+		guard += 1
+		c.first = _pick(FIRST)
+		c.last = _pick(LAST)
+		c.user = "%s %s" % [c.first, c.last]
+		c.sam = (c.first.substr(0, 1) + c.last).to_lower()
+	var job: String = _pick(LEAVER_JOBS)
+	var acct := _directory(c, job)
+	for u in acct.users:
+		u.blocked = false
+		u.revoked = false
+		u.deleted = false
+		u.mbx = {"type": "User", "gb": snappedf(rng.randf_range(2.0, 38.0), 0.1), "delegates": [], "reply": "", "reply_to": ""}
+		var pc: String = u.device.get_slice(" ", 0)
+		u.sessions = ["Outlook on %s, since today 08:%02d" % [pc, rng.randi_range(2, 40)],
+			"Teams on %s, since yesterday 16:%02d" % [_pick(PHONES), rng.randi_range(0, 59)]]
+	var target: Dictionary = acct.users[acct.target]
+	target.sessions[0] = "Outlook on the web, from a home internet connection, since today 07:%02d" % rng.randi_range(5, 50)
+	var pool: Array = acct.users.filter(func(x: Dictionary) -> bool: return not x.name.begins_with(c.first + " ") and not x.name in wiki.people)
+	if pool.is_empty():
+		pool = acct.users.filter(func(x: Dictionary) -> bool: return not x.name.begins_with(c.first + " "))
+	var delegate: Dictionary = pool[rng.randi() % pool.size()]  # never the namesake (that stays a trap) or the requester
+	var roll := rng.randf()
+	var who: String = "md" if roll < 0.35 else ("hr" if roll < 0.75 else ("lead" if roll < 0.9 else "other"))
+	who = demo.get("leaver_who", who)
+	var when: String
+	if who in ["md", "hr"]:
+		roll = rng.randf()
+		when = "left" if roll < 0.55 else ("now" if roll < 0.8 else "future")
+	else:
+		when = "left" if rng.randf() < 0.6 else "now"
+	when = demo.get("leaver_when", when)
+	var reply: bool = demo.get("leaver_reply", rng.randf() < 0.5)
+	var req := ""
+	var req_title := ""
+	match who:
+		"md":
+			req = wiki.director
+			req_title = "Managing Director"
+		"hr":
+			req = wiki.owners.HR.owner
+			req_title = wiki.owners.HR.owner_title
+		"other":
+			req = wiki.owners.Finance.owner
+			req_title = wiki.owners.Finance.owner_title
+		_:
+			guard = 0
+			while guard < 200:
+				guard += 1
+				req = "%s %s" % [_pick(FIRST), _pick(LAST)]
+				var clash: bool = req in wiki.people
+				for x in acct.users:
+					if x.name == req or x.name.get_slice(" ", 0) == req.get_slice(" ", 0):
+						clash = true
+				if not clash:
+					break
+			req_title = "Team Leader"
+	acct.orig = acct.users.duplicate(true)
+	acct.leaver = true
+	acct.erase("target")
+	var t := _leaver_ticket(c, wiki, acct, target, delegate, job, req, req_title, who, when, reply)
+	if who in ["lead", "other"]:  # held right: the HR Manager confirms it in the PSA and it comes back
+		t.fu = {"kind": "leaver", "c": c.duplicate(), "acct": acct.duplicate(true), "delegate": delegate.sam, "job": job,
+			"when": when, "reply": reply,
+			"waiting": "the HR Manager (%s) to confirm %s is leaving" % [wiki.owners.HR.owner, c.first]}
+	return t
+
+
+## Back from hold: the HR Manager has confirmed it in the PSA, so it's good to go.
+func _follow_leaver(f: Dictionary) -> Dictionary:
+	var c: Dictionary = f.c
+	var wiki := wiki_page(c.client)
+	var acct: Dictionary = f.acct.duplicate(true)
+	acct.users = acct.orig.duplicate(true)
+	var target := {}
+	var delegate := {}
+	for u in acct.users:
+		if u.sam == c.sam:
+			target = u
+		if u.sam == f.delegate:
+			delegate = u
+	var t := _leaver_ticket(c, wiki, acct, target, delegate, f.job, wiki.owners.HR.owner, wiki.owners.HR.owner_title, "hr", f.when, f.reply, true)
+	return t
+
+
+func _leaver_ticket(c: Dictionary, wiki: Dictionary, acct: Dictionary, target: Dictionary, delegate: Dictionary, job: String,
+		req: String, req_title: String, who: String, when: String, reply: bool, back := false) -> Dictionary:
+	var hr: String = wiki.owners.HR.owner
+	var ok: bool = who in ["md", "hr"]
+	var hold: bool = not ok or when == "future"
+	var d_first: String = delegate.name.get_slice(" ", 0)
+	var hold_why := ""
+	if who == "lead":
+		hold_why = "%s isn't the Managing Director or the HR Manager on the Client Wiki, so they can't ask us to close anyone's account" % req
+	elif who == "other":
+		hold_why = "%s owns the Finance data, but only the Managing Director (%s) or the HR Manager (%s) can ask us to close an account" % [req, wiki.director, hr]
+	elif when == "future":
+		hold_why = "%s's last day is next Friday and they still work here: blocking them now would cut off someone who's still working" % c.first
+	var held_msg := "Held it, but %s can ask for this and %s %s: offboard them now" % [req, c.first,
+		"is being let go right now, so every minute they keep access is a risk" if when == "now" else "has left"]
+	acct.goal = {"hold": hold, "sam": c.sam, "unlock": false, "reset": false, "must_change": false, "add": [],
+		"hold_why": hold_why, "held_msg": held_msg, "delegate": delegate.sam, "reply": reply, "requester": req}
+	var last: String = {"left": "yesterday: they've handed back their laptop and gone",
+		"now": "today: they're being let go and are in with HR right now",
+		"future": "next Friday: they still work here until then"}[when]
+	var asked: String = {
+		"left": "\"%s (%s) finished up yesterday. Please close their account, keep their email for the team and stop paying for their licence.\"" % [c.user, job],
+		"now": "\"We're letting %s (%s) go. They're in with HR right now: cut their access straight away, before they're back at their desk. Keep their email for the team and stop paying for their licence.\"" % [c.user, job],
+		"future": "\"%s (%s) is leaving us: their last day is next Friday. Please close their account, keep their email for the team and stop paying for their licence.\"" % [c.user, job],
+	}[when]
+	var body := "%s (%s) logged it in the PSA%s: %s" % [req, req_title, " as urgent" if when == "now" else "", asked]
+	if back:
+		body = "Back from hold: %s, the HR Manager, has confirmed it in the PSA. %s" % [hr, asked]
+	var chat := {
+		"with": req if not back else hr,
+		"about": "Chat with %s (%s), who asked us to close %s's account." % [req, req_title, c.user],
+		"log": [{"me": false, "text": ("I've confirmed it in the PSA. " if back else "") + "Can you close %s's account %s, please?" % [c.first, "now" if when == "now" else "for us"]}],
+		"asks": [
+			{"q": "Who should get access to %s's mailbox?" % c.first,
+				"a": "Please give %s access: they're taking over %s's work." % [delegate.name, c.first], "need": not hold,
+				"missing": "You never asked who should get %s's mailbox, so who got Full Access was a guess" % c.first},
+			{"q": "Do you want an automatic reply on %s's mailbox?" % c.first,
+				"a": ("Yes please, so anyone who emails %s knows to email %s instead." % [c.first, d_first]) if reply
+					else ("No thanks: %s will answer anything that comes in." % d_first),
+				"need": not hold,
+				"missing": "You never asked whether %s wanted an automatic reply on %s's mailbox" % [req.get_slice(" ", 0) if not back else hr.get_slice(" ", 0), c.first]},
+			{"q": "When is %s's last day?" % c.first,
+				"a": {"left": "It was yesterday. They've handed everything back.", "now": "Today. Right now, really: HR is with them.",
+					"future": "Next Friday. They're working until then."}[when], "need": false},
+		],
+	}
+	var info := "Leaver:    %s (%s), %s\nRequested: %s (%s), in the PSA%s\nLast day:  %s\nMail:      keep it for the team (who gets it? ask them: Messages tab)\nOneDrive:  nothing to keep: their work files are on the team's SharePoint site\nPolicy:    only the Managing Director or the HR Manager can ask\n           us to close an account (Client Wiki)" % [
+		c.user, job, target.upn, req, req_title, ", confirmed after we held it" if back else "", last]
+	var role := ""
+	match who:
+		"md": role = "%s is the Managing Director on the Client Wiki, so the request counts." % req
+		"hr": role = "%s is the HR Manager on the Client Wiki, so the request counts." % req
+		"lead": role = "%s isn't the Managing Director (%s) or the HR Manager (%s) on the Client Wiki. A team leader can't ask us to cut someone off." % [req, wiki.director, hr]
+		"other": role = "%s is on the Client Wiki, but as the Finance data's owner. Only the Managing Director (%s) or the HR Manager (%s) can ask us to close an account." % [req, wiki.director, hr]
+	if ok:
+		role += {"left": " %s left yesterday, so do it now." % c.first, "now": " %s is being let go right now, so do it straight away." % c.first,
+			"future": " But %s's last day is next Friday: they still work here, so nothing changes yet." % c.first}[when]
+	var steps := "Block sign-in, Revoke all sessions, Convert to shared mailbox, give %s Full Access, %s, then Remove licence. Don't delete the account" % [
+		delegate.name, "turn on the automatic reply" if reply else "leave automatic replies off"]
+	var explain := ""
+	if hold:
+		explain = "%s. Change nothing and hold: %s" % [hold_why[0].to_upper() + hold_why.substr(1),
+			"ask %s or %s to confirm it in the PSA. Closing an account cuts someone off, so a request from anyone else could be a mistake, or someone trying to lock a colleague out." % [hr, wiki.director] if not ok
+			else "do it once they've finished on Friday."]
+	else:
+		explain = "%s Block sign-in and revoke their sessions: blocking alone leaves apps that are already signed in working until their tokens expire. Convert the mailbox to a shared mailbox while it still has its licence (an unlicensed user mailbox is deleted after 30 days), give %s Full Access as %s asked, %s, then remove the licence: a shared mailbox under 50 GB with no hold or archive needs none. Never delete the account: the shared mailbox lives on it." % [
+			role, delegate.name, req.get_slice(" ", 0), "add the automatic reply they wanted" if reply else "and no automatic reply (they didn't want one)"]
+	return {
+		"priority": 1 if when == "now" else (3 if when == "future" else 2),
+		"subject": ("URGENT: cut %s's access now%s" % [c.first, " (confirmed)" if back else ""]) if when == "now" else ("Leaver: please close %s's account%s" % [c.first, " (confirmed)" if back else ""]),
+		"body": body,
+		"chat": chat,
+		"info_title": "Request",
+		"info": info,
+		"acct": acct,
+		"wiki": true,
+		"question": "Check who can ask on the Client Wiki (W), ask what they want (C), then offboard them in Accounts (T) or hold",
+		"options": [
+			"Done: I've offboarded them in Accounts",
+			"Hold: change nothing for now",
+		],
+		"answer": 1 if hold else 0,
+		"hints": [
+			"Read the Leavers procedure on the Client Wiki: who can ask us to close an account, and when? Compare that with who asked and %s's last day. On the Messages tab, ask who gets the mailbox and whether they want an automatic reply." % c.first,
+			role,
+			("Ask on the Messages tab first. Then open %s in Accounts (not their namesake): %s. Then press Done." % [c.user, steps]) if not hold
+				else "Change nothing in Accounts and press Hold: %s" % ("%s or %s has to confirm it in the PSA." % [hr, wiki.director] if not ok else "do it after they finish on Friday."),
+		],
+		"explain": explain,
+	}
 
 
 # ---------------------------------------------------------------- MFA fatigue

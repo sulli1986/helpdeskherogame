@@ -17,6 +17,10 @@ extends VBoxContainer
 ## acct.bitlocker (BitLocker tickets): each user also has devices: [{name, about, keys: [{id, drive, when,
 ##   pwd}]}] and read: [key id] (keys read out to the caller). acct.screen = the first 8 characters of
 ##   the key ID on the caller's recovery screen; goal.key = the only key that may be read out.
+## acct.leaver (leaver tickets): each user also has blocked, revoked, sessions: [String], deleted, and
+##   mbx = {type: "User"/"Shared", gb, delegates: [sam] (Full Access), reply: "" or the automatic reply,
+##   reply_to: the sam it sends people to}. goal.delegate = who gets Full Access, goal.reply = whether the
+##   requester wants an automatic reply. check_leaver() judges these tickets.
 
 signal changed
 
@@ -36,6 +40,10 @@ var _lic: VBoxContainer
 var _sec: VBoxContainer   # MFA tickets: sign-in log, sessions, MFA methods, inbox rules
 var sec_log: Control      # the sign-in log box (the demo scrolls to it)
 var dev_head: Control     # BitLocker tickets: the Devices heading (the demo scrolls to it)
+var off_head: Control     # leaver tickets: the Offboarding heading (the demo scrolls to it)
+var mbx_head: Control     # leaver tickets: the Mailbox heading (the demo scrolls to it)
+var _client := ""
+var _arm_delete := ""     # leaver tickets: the user whose Delete button is waiting for a second press
 var shown := {}           # BitLocker key ids whose recovery password is on screen
 
 
@@ -72,7 +80,9 @@ func _init() -> void:
 func open(a: Dictionary, client: String, enabled := true) -> void:
 	if not is_same(a, acct):
 		shown = {}
+		_arm_delete = ""
 	acct = a
+	_client = client
 	_enabled = enabled
 	_title.text = "Toolbox  ›  Accounts  ·  %s" % client
 	if selected == "" or _user(selected).is_empty():
@@ -88,12 +98,13 @@ func set_enabled(on: bool) -> void:
 # ------------------------------------------------------------------ actions (also used by the demo)
 func select(sam: String) -> void:
 	selected = sam
+	_arm_delete = ""
 	_refresh()
 
 
 func unlock() -> void:
 	var u := _user(selected)
-	if _enabled and not u.is_empty() and u.locked:
+	if _enabled and _live(u) and u.locked:
 		u.locked = false
 		u.lock_info = ""
 		_changed()
@@ -101,7 +112,7 @@ func unlock() -> void:
 
 func reset_password() -> void:
 	var u := _user(selected)
-	if _enabled and not u.is_empty():
+	if _enabled and _live(u):
 		u.reset = true
 		u.pwd = "temporary password set just now (read it to them)"
 		_changed()
@@ -109,14 +120,14 @@ func reset_password() -> void:
 
 func set_must_change(on: bool) -> void:
 	var u := _user(selected)
-	if _enabled and not u.is_empty():
+	if _enabled and _live(u):
 		u.must_change = on
 		_changed()
 
 
 func set_group(g: String, on: bool) -> void:
 	var u := _user(selected)
-	if not _enabled or u.is_empty() or (g in u.groups) == on:
+	if not _enabled or not _live(u) or (g in u.groups) == on:
 		return
 	if on:
 		u.groups.append(g)
@@ -199,6 +210,69 @@ func read_key(id: String) -> void:
 		_changed()
 
 
+## Leavers: turn the user mailbox into a shared mailbox. Exchange only converts a licensed mailbox.
+func convert_shared() -> void:
+	var u := _user(selected)
+	if _enabled and _live(u) and u.mbx.type == "User" and u.licence != "None":
+		u.mbx.type = "Shared"
+		_changed()
+
+
+## Leavers: put back the licence that was removed before the mailbox was converted.
+func restore_licence() -> void:
+	var u := _user(selected)
+	var o := _user_in(acct.get("orig", []), selected)
+	if _enabled and _live(u) and u.licence == "None" and not o.is_empty() and o.licence != "None":
+		u.licence = o.licence
+		_changed()
+
+
+## Leavers: Full Access to the open user's mailbox for someone else (sam), or take it away.
+func set_access(sam: String, on: bool) -> void:
+	var u := _user(selected)
+	if not _enabled or not _live(u) or sam == u.sam or (sam in u.mbx.delegates) == on:
+		return
+	if on:
+		u.mbx.delegates.append(sam)
+	else:
+		u.mbx.delegates.erase(sam)
+	_changed()
+
+
+## Leavers: an automatic reply sending people to the first person with Full Access (or turn it off).
+func set_reply(on: bool) -> void:
+	var u := _user(selected)
+	if not _enabled or not _live(u):
+		return
+	if on and not u.mbx.delegates.is_empty():
+		var d := _user(u.mbx.delegates[0])
+		u.mbx.reply = "%s has left %s. Please email %s at %s instead." % [u.name.get_slice(" ", 0), _client, d.name, d.upn]
+		u.mbx.reply_to = d.sam
+	elif not on:
+		u.mbx.reply = ""
+		u.mbx.reply_to = ""
+	_changed()
+
+
+## Leavers: delete the user. The first press asks to confirm; the second deletes, and it can't be
+## undone here (it counts once done), like reading out a key.
+func delete_user() -> void:
+	var u := _user(selected)
+	if not _enabled or not _live(u):
+		return
+	if _arm_delete != u.sam:
+		_arm_delete = u.sam
+		_refresh()
+		return
+	_arm_delete = ""
+	u.deleted = true
+	_changed()
+
+
+func _live(u: Dictionary) -> bool:
+	return not u.is_empty() and not u.get("deleted", false)
+
+
 ## Unassigned licences of this kind the company has paid for.
 static func spare(a: Dictionary, sku: String) -> int:
 	for s in a.get("skus", []):
@@ -214,6 +288,8 @@ static func spare(a: Dictionary, sku: String) -> int:
 ## What's wrong with the directory now, given the player either finished ("Done") or held off.
 ## Empty = right. Every change is compared with the untouched copy in acct.orig.
 static func check(a: Dictionary, held: bool) -> Array:
+	if a.get("leaver", false):
+		return check_leaver(a, held)
 	var goal: Dictionary = a.goal
 	var out: Array = []
 	var touched := false
@@ -306,6 +382,59 @@ static func check(a: Dictionary, held: bool) -> Array:
 	return out
 
 
+## Leaver tickets: block, sign out, convert to shared, Full Access for the right person, the automatic
+## reply only if asked for, then remove the licence. Never delete the account; touch nobody else.
+static func check_leaver(a: Dictionary, held: bool) -> Array:
+	var goal: Dictionary = a.goal
+	var out: Array = []
+	var touched := false
+	for i in a.users.size():
+		var diffs := _diffs(a.users[i], a.orig[i])
+		if diffs.is_empty():
+			continue
+		if a.users[i].sam != goal.sam:
+			out.append("Changed %s's account too (%s). Nobody asked for that" % [a.users[i].name, ", ".join(diffs)])
+		else:
+			touched = true
+	var t := _user_in(a.users, goal.sam)
+	var first: String = t.name.get_slice(" ", 0)
+	if goal.hold:
+		if touched:
+			out.push_front("Changed %s's account: %s" % [t.name, goal.hold_why])
+		elif not held:
+			out.push_front("Nothing to mark done: %s" % goal.hold_why)
+		return out
+	if t.deleted:
+		out.append("Deleted %s's account: the shared mailbox lives on that account, so the mail you were keeping goes with it" % t.name)
+		return out
+	if held:
+		out.push_front(goal.held_msg)
+		return out
+	if not t.blocked:
+		out.append("%s can still sign in: block sign-in" % first)
+	if not t.revoked:
+		out.append("Sessions not revoked: blocking sign-in stops new sign-ins, but apps %s is already signed in to can keep working on the tokens they hold for up to an hour" % first)
+	if t.mbx.type != "Shared" and t.licence == "None":
+		out.append("Removed the licence from a user mailbox: unlicensed, Exchange deletes it after 30 days. Convert it to shared first")
+	elif t.mbx.type != "Shared":
+		out.append("The mailbox is still a user mailbox: convert it to a shared mailbox so the team keeps the mail")
+	elif t.licence != "None":
+		out.append("Still paying for %s's %s: a shared mailbox under 50 GB needs no licence, so remove it" % [first, t.licence.trim_prefix("Microsoft 365 ")])
+	var d := _user_in(a.users, goal.delegate)
+	if not goal.delegate in t.mbx.delegates:
+		out.append("%s can't open %s's mailbox: give them Full Access" % [d.name, first])
+	for s in t.mbx.delegates:
+		if s != goal.delegate:
+			out.append("Gave %s Full Access to %s's mail: %s asked for %s" % [_user_in(a.users, s).name, first, goal.requester, d.name])
+	if goal.reply and t.mbx.reply == "":
+		out.append("No automatic reply: %s asked for one, so people emailing %s know to contact %s" % [goal.requester, first, d.name])
+	elif not goal.reply and t.mbx.reply != "":
+		out.append("Turned on an automatic reply: %s said not to" % goal.requester)
+	elif t.mbx.reply != "" and t.mbx.reply_to != goal.delegate:
+		out.append("The automatic reply sends people to %s, not %s" % [_user_in(a.users, t.mbx.reply_to).name, d.name])
+	return out
+
+
 static func _diffs(u: Dictionary, o: Dictionary) -> Array:
 	var d: Array = []
 	if u.locked != o.locked:
@@ -334,6 +463,16 @@ static func _diffs(u: Dictionary, o: Dictionary) -> Array:
 		d.append("MFA turned off")
 	if u.get("trusted", "") != o.get("trusted", ""):
 		d.append("trusted location added")
+	var m: Dictionary = u.get("mbx", {})
+	var om: Dictionary = o.get("mbx", {})
+	if m.get("type", "") != om.get("type", ""):
+		d.append("mailbox converted")
+	if m.get("delegates", []) != om.get("delegates", []):
+		d.append("mailbox access changed")
+	if m.get("reply", "") != om.get("reply", ""):
+		d.append("automatic reply")
+	if u.get("deleted", false):
+		d.append("account deleted")
 	return d
 
 
@@ -385,6 +524,8 @@ func _refresh() -> void:
 		c.queue_free()
 	sec_log = null
 	dev_head = null
+	off_head = null
+	mbx_head = null
 	_lic_head.visible = acct.has("skus")
 	_lic.visible = acct.has("skus")
 	if acct.is_empty():
@@ -395,7 +536,7 @@ func _refresh() -> void:
 			"%d spare" % n if n > 0 else "NONE SPARE"], 13, UI.TEXT if n > 0 else Color(1, 0.75, 0.3)))
 	for u in acct.users:
 		var b := Button.new()
-		b.text = "%s  ·  %s%s" % [u.name, u.title, "   [LOCKED]" if u.locked else ("   [LEFT]" if u.has("left") else "")]
+		b.text = "%s  ·  %s%s" % [u.name, u.title, "   [LOCKED]" if u.locked else ("   [LEFT]" if u.has("left") else ("   [DELETED]" if u.get("deleted", false) else ""))]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.focus_mode = Control.FOCUS_NONE
 		b.clip_text = true
@@ -411,7 +552,7 @@ func _refresh() -> void:
 	_profile.text = "\n".join([
 		"Name:        %s (%s)" % [u.name, u.title],
 		"Sign-in:     %s" % u.upn,
-		"Status:      %s" % ("LOCKED OUT, %s" % u.lock_info if u.locked else ("Disabled: %s" % u.left if u.has("left") else ("SIGN-IN BLOCKED" if u.get("blocked", false) else "Enabled"))),
+		"Status:      %s" % ("DELETED (restorable for 30 days)" if u.get("deleted", false) else ("LOCKED OUT, %s" % u.lock_info) if u.locked else ("Disabled: %s" % u.left if u.has("left") else ("SIGN-IN BLOCKED" if u.get("blocked", false) else "Enabled"))),
 		"Password:    %s" % u.pwd,
 		"Change at next sign-in: %s" % ("Yes" if u.must_change else "No"),
 		"Mobile:      ending %s" % u.mobile,
@@ -419,10 +560,11 @@ func _refresh() -> void:
 		"Licence:     %s" % u.licence,
 		"Devices:     %s" % u.device,
 	])
-	_action(("Unlock" if u.locked else "Not locked"), unlock, u.locked)
-	_action("Reset password", reset_password, true)
+	var live := _live(u)
+	_action(("Unlock" if u.locked else "Not locked"), unlock, u.locked and live)
+	_action("Reset password", reset_password, live)
 	_action("Require change at next sign-in: %s" % ("On" if u.must_change else "Off"),
-		set_must_change.bind(not u.must_change), true)
+		set_must_change.bind(not u.must_change), live)
 	for s in acct.get("skus", []):
 		var short: String = s.name.trim_prefix("Microsoft 365 ")
 		var have: bool = u.licence == s.name
@@ -435,11 +577,13 @@ func _refresh() -> void:
 		_build_security(u)
 	if acct.get("bitlocker", false):
 		_build_devices(u)
+	if acct.get("leaver", false):
+		_build_leaver(u)
 	for g in acct.groups:
 		var cb := CheckBox.new()
 		cb.text = g
 		cb.button_pressed = g in u.groups
-		cb.disabled = not _enabled
+		cb.disabled = not _enabled or not live
 		cb.focus_mode = Control.FOCUS_NONE
 		cb.custom_minimum_size = Vector2(0, 44 if touch else 30)
 		cb.toggled.connect(func(on: bool) -> void: set_group(g, on))
@@ -505,6 +649,63 @@ func _build_devices(u: Dictionary) -> void:
 				UI.wrap(UI.label(row, "Read out.  " + said, 13, UI.GOOD if k.id.begins_with(acct.screen) else Color(1, 0.75, 0.3)))
 			else:
 				row.add_child(_button("Read it out to the caller", read_key.bind(k.id), true))
+
+
+## Leaver tickets: everything offboarding needs for this user, in the order it's usually done.
+func _build_leaver(u: Dictionary) -> void:
+	off_head = UI.label(_sec, "Offboarding", 14, UI.ACCENT)
+	if u.deleted:
+		UI.wrap(UI.label(_sec, "Account deleted. Its mailbox, shared or not, was deleted with it. Microsoft keeps both for 30 days, but nothing more can be done here.", 13, Color(1, 0.75, 0.3)))
+		return
+	UI.label(_sec, "Sign-in", 13, UI.MUTED)
+	_row(_sec, "Blocked: nobody can sign in as %s" % u.name.get_slice(" ", 0) if u.blocked else "Allowed",
+		"Unblock sign-in" if u.blocked else "Block sign-in", block_signin.bind(not u.blocked), true)
+	UI.label(_sec, "Sessions", 13, UI.MUTED)
+	if u.sessions.is_empty():
+		UI.wrap(UI.label(_sec, "None: every session was revoked", 13, UI.TEXT))
+	for s in u.sessions:
+		UI.wrap(UI.label(_sec, s, 13, UI.TEXT))
+	var rv := HFlowContainer.new()
+	_sec.add_child(rv)
+	rv.add_child(_button("Sessions revoked" if u.revoked else "Revoke all sessions (sign out everywhere)", revoke_sessions, not u.revoked))
+	var m: Dictionary = u.mbx
+	mbx_head = UI.label(_sec, "Mailbox", 13, UI.MUTED)
+	if m.type == "Shared":
+		UI.wrap(UI.label(_sec, "Shared mailbox, %.1f GB. Shared mailboxes need no licence up to 50 GB (without a hold or archive)." % m.gb, 13, UI.TEXT))
+	elif u.licence == "None":
+		UI.wrap(UI.label(_sec, "User mailbox, %.1f GB, NO LICENCE: Exchange deletes it 30 days after its licence went. It needs its licence back to be converted." % m.gb, 13, Color(1, 0.75, 0.3)))
+		var rb := HFlowContainer.new()
+		_sec.add_child(rb)
+		rb.add_child(_button("Give the licence back", restore_licence, true))
+	else:
+		_row(_sec, "User mailbox, %.1f GB, licensed" % m.gb, "Convert to shared mailbox", convert_shared, true)
+	UI.label(_sec, "Full Access to this mailbox", 13, UI.MUTED)
+	if m.delegates.is_empty():
+		UI.label(_sec, "Nobody else", 13, UI.TEXT)
+	for s in m.delegates:
+		var d := _user(s)
+		_row(_sec, "%s (%s)" % [d.name, d.title], "Remove access", set_access.bind(s, false), true)
+	var give := HFlowContainer.new()
+	give.add_theme_constant_override("h_separation", 6)
+	give.add_theme_constant_override("v_separation", 6)
+	_sec.add_child(give)
+	for x in acct.users:
+		if x.sam != u.sam and not x.sam in m.delegates and not x.get("deleted", false):
+			give.add_child(_button("Give %s access" % x.name, set_access.bind(x.sam, true), true))
+	UI.label(_sec, "Automatic replies", 13, UI.MUTED)
+	if m.reply == "":
+		var who: String = _user(m.delegates[0]).name if not m.delegates.is_empty() else ""
+		_row(_sec, "Off" if who != "" else "Off. Give someone Full Access first: the reply sends people to them",
+			"Turn on (send people to %s)" % who if who != "" else "Turn on", set_reply.bind(true), who != "")
+	else:
+		_row(_sec, "On: \"%s\"" % m.reply, "Turn off", set_reply.bind(false), true)
+	UI.label(_sec, "Licence", 13, UI.MUTED)
+	_row(_sec, u.licence, "Remove licence", remove_licence, u.licence != "None")
+	UI.label(_sec, "Account", 13, UI.MUTED)
+	if _arm_delete == u.sam:
+		_row(_sec, "Really delete %s? It deletes their mailbox too, shared or not." % u.name, "Yes, delete the user", delete_user, true)
+	else:
+		_row(_sec, "Delete the user (and everything on the account)", "Delete user", delete_user, true)
 
 
 ## A line of text with a button beside it (the button drops under the text on narrow screens).

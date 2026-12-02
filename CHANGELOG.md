@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 25 — 2026-12-03
+- Offboard a leaver: a new ticket where a client asks you to close a staff member's account. Check the Client Wiki first: only the Managing Director or the HR Manager can ask, and only once their last day is over (or straight away if they're being let go)
+- Ask the requester on the Messages tab who gets the leaver's mail and whether they want an automatic reply. Then, in Accounts: block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give that person Full Access and remove the licence
+- Remove the licence before converting and the mailbox is on a 30-day countdown to deletion. Never delete the account: the shared mailbox lives on it. A request from anyone else? Hold until the HR Manager confirms it, and it comes back
+
 ## Day 24 — 2026-12-02
 - ISP outages come back from hold: once the ISP says the internet is fixed, the ticket is back in your queue to check it really is
 - Read the ISP's status page, ask the caller for the modem's lights and check the firewall's main link. Still no internet light? Power-cycle the modem, as the ISP asks. Then fail back from the 4G/5G backup and prove it from the caller's PC

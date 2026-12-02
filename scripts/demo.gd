@@ -57,27 +57,18 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 24: an ISP outage we held (failed over to 4G/5G) comes back when the ISP says it's fixed:
-	# the modem needs a power cycle, then fail back to WAN1 and prove it from the PC.
+	# Day 25: a leaver being let go right now: ask who gets the mailbox, then offboard them in Accounts.
 	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the one ticket
-	desk.gen_demo = {"net_fault": "wan", "net_sub": 0, "net_backup": true, "net_back": "modem"}
-	desk.first_kind = "network"
+	desk.gen_demo = {"leaver_who": "hr", "leaver_when": "now", "leaver_reply": true}
+	desk.first_kind = "leaver"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
-	# Skip the diagnosis and hold (seen on Days 4 and 14): the ticket starts on hold, back in a moment.
-	var t0: Dictionary = desk.queue[0]
-	var held: Dictionary = t0.steps[0].duplicate()
-	held.merge({"kind": t0.kind, "client": t0.client, "user": t0.user, "id": t0.id, "subject": t0.subject})
-	desk._remove(t0)
-	desk._show_ticket({})
-	desk.waiting.append({"t": held, "left": 1.6, "what": held.fu.waiting})
-	desk._update_hold_label()
 	desk.elapsed = 150.0  # late morning
 	desk.solved = 3
 	desk.correct = 3
 	desk.cash = 760
 	_auto = true
-	_step_t = 2.8  # the hook line plays over the first ticket
+	_step_t = 2.4  # the hook line plays over the first ticket
 
 
 ## Day 21: leave the shift report for the title screen, with the new rank and what's next.
@@ -182,6 +173,9 @@ func _plan_accounts(t: Dictionary) -> void:
 			[desk.answer.bind(1), RESULT_TIME + 1.4],
 		])
 		return
+	if t.acct.get("leaver", false):  # Day 25: offboard a leaver
+		_plan_leaver(t)
+		return
 	if t.has("chat"):  # Day 19: ask the caller what the ticket leaves out, and wait for the reply
 		var msgs: Node = desk._msgs
 		_plan.append_array([
@@ -236,6 +230,31 @@ func _plan_accounts(t: Dictionary) -> void:
 			_plan.append([acc.assign_licence.bind(goal.licence), 1.2])
 			_plan.append([_scroll_to.bind(acc._lic_head), 1.6])
 	_plan.append([desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + 1.0])
+
+
+## Day 25: a leaver: ask who gets the mailbox and about an automatic reply, then block, sign out,
+## convert to shared, give Full Access, turn on the reply, remove the licence, and close it as Done.
+func _plan_leaver(t: Dictionary) -> void:
+	var acc: Node = desk._accounts
+	var msgs: Node = desk._msgs
+	var goal: Dictionary = t.acct.goal
+	var wait: float = preload("res://scripts/messages.gd").REPLY_DELAY + 1.3
+	_plan = [
+		[desk.show_tab.bind("msgs"), 0.8],
+		[msgs.ask.bind(0), wait],
+		[msgs.ask.bind(1), wait],
+		[desk.show_tab.bind("accounts"), 0.1],
+		[acc.select.bind(goal.sam), 0.1],
+		[func() -> void: _scroll_to(acc.off_head if acc.off_head else acc), 1.4],
+		[acc.block_signin.bind(true), 1.0],
+		[acc.revoke_sessions, 1.1],
+		[func() -> void: _scroll_to(acc.mbx_head if acc.mbx_head else acc), 0.6],
+		[acc.convert_shared, 1.1],
+		[acc.set_access.bind(goal.delegate, true), 1.1],
+		[acc.set_reply.bind(true), 1.3],
+		[acc.remove_licence, 1.2],
+		[desk.answer.bind(0), RESULT_TIME + 1.4],
+	]
 
 
 ## Day 10: Remote Control: connect to the caller's PC, read the hardware ID and the processor,
