@@ -1,20 +1,20 @@
 {
- "day": 25,
+ "day": 26,
  "lines": [
   {
-   "text": "New today: offboard a staff member who's leaving."
+   "text": "New today: no more guessing when the internet's down."
   },
   {
-   "text": "Ask who gets their email, and if they want an automatic reply.",
-   "at": 3.6
+   "text": "Run the test first. A 169.254 address means no lease.",
+   "at": 3.4
   },
   {
-   "text": "Block sign-in, sign them out everywhere, and make the mailbox shared.",
-   "at": 10.4
+   "text": "Start the DHCP service on the network map.",
+   "at": 8.6
   },
   {
-   "text": "Give the right person access, then free up the licence.",
-   "at": 15.2
+   "text": "Then prove it: renew the lease, ping out, and press Done.",
+   "at": 14.4
   }
  ]
 }

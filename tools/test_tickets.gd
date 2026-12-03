@@ -13,7 +13,7 @@ const COMMANDS := ["ipconfig", "ipconfig /all", "ipconfig/all", "ipconfig /renew
 	"ipconfig /bogus", "ping 192.168.1.1", "ping 1.1.1.1", "ping -n 2 1.1.1.1", "ping google.com",
 	"ping dc01", "ping 192.168.1.77", "nslookup google.com", "nslookup google.com 8.8.8.8",
 	"nslookup 192.168.1.10", "nslookup 1.1.1.1", "nslookup dc01", "tracert 1.1.1.1", "tracert dc01",
-	"tracert google.com", "foo", "help"]
+	"tracert google.com", "ping 10.0.0.1", "tracert 172.16.5.1", "foo", "help"]
 
 var fails := 0
 var follow_ups := 0
@@ -107,7 +107,7 @@ func _check(kind: String, t: Dictionary) -> void:
 					if not st.has(k):
 						_fail(kind, "step missing field '%s'" % k)
 						return
-				_check_options(kind, st.options, st.answer)
+				_check_options(kind, st.options, st.answer, st.has("proof"))
 				text += " " + " ".join(st.options).to_lower()
 				if st.has("net"):
 					_check_office(kind, st)
@@ -180,6 +180,8 @@ func _check(kind: String, t: Dictionary) -> void:
 				var proof: String = Terminal.run("nslookup google.com", net) + Terminal.run("ping 1.1.1.1", net) + Terminal.run("tracert 1.1.1.1", net)
 				if net.fault != "ok" or "169.254" in Terminal.run("ipconfig", net) or "failed" in proof or "timed out" in proof.to_lower():
 					_fail(kind, "network still broken after the fix (%s)" % st.term_fault)
+	if t.has("term"):
+		_check_proof(kind, t)
 	for b in BANNED:
 		if b in text:
 			_fail(kind, "region-specific term '%s'" % b)
@@ -798,8 +800,10 @@ func _check_mail(kind: String, t: Dictionary) -> void:
 				_fail(kind, "mail: acting on another email wasn't caught")
 
 
-func _check_options(kind: String, opts: Array, answer: int) -> void:
-	if opts.size() < 2 or opts.size() > 4:
+func _check_options(kind: String, opts: Array, answer: int, done_only := false) -> void:
+	if done_only and opts.size() == 1:  # Day 26: a proof step is just Done, judged on the tests run
+		pass
+	elif opts.size() < 2 or opts.size() > 4:
 		_fail(kind, "%d options (need 2-4, answered with keys 1-4)" % opts.size())
 	if answer < 0 or answer >= opts.size():
 		_fail(kind, "answer index %d out of range" % answer)
@@ -960,3 +964,59 @@ func _check_leaver(kind: String, t: Dictionary) -> void:
 				harms[i].call(u)
 		if A.check(b, false).is_empty():
 			_fail(kind, "leaver: harmful or missed step %d wasn't caught" % i)
+
+
+## Day 26: network tickets are judged on the tests run in the command prompt (terminal.gd net.seen).
+## The diagnosis needs the test that shows its fault, and no test may show another fault's evidence;
+## the Verify step needs the test that failed before, and the tests that passed while broken don't count.
+const EVIDENCE := {"dns": ["ip_ok", "name_fail"], "wan": ["ip_dead"], "dhcp": ["apipa"]}
+const SHOWS := {"dns": ["ping 1.1.1.1", "nslookup google.com"], "wan": ["ping 1.1.1.1"], "dhcp": ["ipconfig"]}
+const PROVES := {"dns": ["nslookup google.com"], "wan": ["ping 1.1.1.1"], "renew": ["ipconfig /renew", "ping 1.1.1.1"]}
+const NOT_PROOF := {"dns": ["ping 1.1.1.1", "nslookup google.com 8.8.8.8", "ping dc01", "ipconfig"],
+	"wan": ["ping 192.168.1.1", "nslookup dc01", "tracert dc01", "ipconfig"],
+	"renew": ["ping 1.1.1.1", "ipconfig", "ping 127.0.0.1", "nslookup google.com"]}
+
+
+func _check_proof(kind: String, t: Dictionary) -> void:
+	var T = load("res://scripts/terminal.gd")
+	var fault: String = t.term.fault
+	if t.has("proof"):  # the Diagnose step
+		if not EVIDENCE.has(fault) or t.proof != EVIDENCE[fault]:
+			_fail(kind, "diagnosis proof %s doesn't match fault %s" % [str(t.proof), fault])
+			return
+		var net: Dictionary = t.term.duplicate(true)
+		net.seen = []
+		if T.check(net, t.proof).is_empty():
+			_fail(kind, "diagnosis counts as tested before any test")
+		for cmd in SHOWS[fault]:
+			T.run(cmd, net)
+		if not T.check(net, t.proof).is_empty():
+			_fail(kind, "the hinted tests don't show the %s fault" % fault)
+		net = t.term.duplicate(true)
+		net.seen = []
+		for cmd in COMMANDS:
+			T.run(cmd, net)
+		for other in EVIDENCE:
+			if other != fault and T.check(net, EVIDENCE[other]).is_empty():
+				_fail(kind, "a %s fault shows the evidence for %s" % [fault, other])
+	for st in t.get("steps", []):
+		if not st.has("proof"):
+			continue
+		var tf: String = st.get("term_fault", "")
+		var key: String = "renew" if tf == "renew" else ("dns" if st.proof == ["names"] else "wan")
+		var healed: Dictionary = t.term.duplicate(true)
+		healed.fault = tf
+		healed.seen = []
+		if T.check(healed, st.proof).is_empty():
+			_fail(kind, "Verify counts as proven before any test")
+		for cmd in NOT_PROOF[key]:
+			T.run(cmd, healed)
+		if T.check(healed, st.proof).is_empty():
+			_fail(kind, "Verify (%s) is proven by a test that passed while it was broken" % key)
+		healed = t.term.duplicate(true)
+		healed.fault = tf
+		healed.seen = []
+		for cmd in PROVES[key]:
+			T.run(cmd, healed)
+		if not T.check(healed, st.proof).is_empty():
+			_fail(kind, "Verify (%s): the hinted tests don't prove it: %s" % [key, str(T.check(healed, st.proof))])

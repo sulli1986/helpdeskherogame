@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 26 — 2026-12-04
+- Prove it, don't pick it: once you've fixed an internet outage, prove it yourself in the caller's command prompt, then press Done. No more choosing which result proves the fix
+- Test before you name the fault: a 169.254 address from ipconfig, an outside ping that times out, or names failing while 1.1.1.1 answers. Name it before a test has shown it and it counts as a guess, even when you're right
+- After the fix, run the test that failed before (nslookup google.com, ping 1.1.1.1, or ipconfig /renew first for DHCP), then press Done. Tests that worked while it was broken don't count as proof
+
 ## Day 25 — 2026-12-03
 - Offboard a leaver: a new ticket where a client asks you to close a staff member's account. Check the Client Wiki first: only the Managing Director or the HR Manager can ask, and only once their last day is over (or straight away if they're being let go)
 - Ask the requester on the Messages tab who gets the leaver's mail and whether they want an automatic reply. Then, in Accounts: block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give that person Full Access and remove the licence

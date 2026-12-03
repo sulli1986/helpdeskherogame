@@ -5,12 +5,46 @@ extends RefCounted
 ## domain, host, isp_hop, ms, lease_ip. After the fix step the fault becomes "ok" (healed), or "renew" for
 ## DHCP: the server is fixed but this PC keeps its 169.254 address until ipconfig /renew (run() then
 ## updates `net` to "ok" with the new lease). Supports ipconfig (/all /renew /flushdns /release), ping, nslookup <name> [server], tracert.
+##
+## Evidence (Day 26): every command also notes what its output showed in net.seen, so the ticket can
+## tell a tested diagnosis or fix from a guess (check()). While broken: "apipa" (ipconfig shows a
+## 169.254 address), "name_fail" (an outside name didn't resolve through DC01), "ip_ok" (an outside
+## address answered, so the link is up), "ip_dead" (outside addresses time out past the gateway).
+## Once fixed ("ok"): "lease" (ipconfig /renew got a lease), "names" (DC01 resolved an outside name),
+## "outside" (an outside address answered).
 
 const NOT_FOUND := "'%s' is not recognized as an internal or external command,\noperable program or batch file."
 
 
 ## Flags that take a value (ping -n 2, tracert -h 10); the value isn't the target.
 const VALUE_FLAGS := ["n", "l", "w", "i", "h", "j", "k", "s", "r"]
+
+## What a ticket says when the test behind a tag was never run (see check()).
+const MISSING := {
+	"apipa": "No test showed the PC's 169.254 address: ipconfig is the one that shows it",
+	"name_fail": "No test showed outside names failing through DC01: nslookup google.com is the one",
+	"ip_ok": "No test showed outside addresses still answering (ping 1.1.1.1), and that's what rules out the internet link",
+	"ip_dead": "No test showed outside addresses timing out past the gateway: ping 1.1.1.1 or tracert 1.1.1.1 is the one",
+	"lease": "Not proven: the PC never asked for a new lease, so it still has its 169.254 address (ipconfig /renew)",
+	"names": "Not proven: nothing showed DC01 resolving an outside name again (nslookup google.com, answered by DC01)",
+	"outside": "Not proven: nothing showed an outside address answering from the PC (ping 1.1.1.1)",
+}
+
+
+## The tags in `need` that this PC's tests never showed, as problems to show the player ([] = all shown).
+static func check(net: Dictionary, need: Array) -> Array:
+	var out: Array = []
+	for tag in need:
+		if not tag in net.get("seen", []):
+			out.append(MISSING.get(tag, tag))
+	return out
+
+
+static func _saw(net: Dictionary, tag: String) -> void:
+	if not net.has("seen"):
+		net.seen = []
+	if not tag in net.seen:
+		net.seen.append(tag)
 
 
 static func run(line: String, net: Dictionary) -> String:
@@ -65,7 +99,9 @@ static func _ipconfig(net: Dictionary, sw: Array) -> String:
 		net.fault = "ok"
 		net.ip = net.lease_ip
 		dhcp_down = false
+		_saw(net, "lease")
 	elif "renew" in sw and dhcp_down:
+		_saw(net, "apipa")
 		return "Windows IP Configuration\n\nAn error occurred while renewing interface Ethernet : unable to contact your DHCP server. Request has timed out."
 	var all := "all" in sw
 	var s := "Windows IP Configuration\n\n"
@@ -73,6 +109,7 @@ static func _ipconfig(net: Dictionary, sw: Array) -> String:
 		s += "   Host Name . . . . . . . . . . . . : %s\n\n" % net.host
 	s += "Ethernet adapter Ethernet:\n\n"
 	if dhcp_down:
+		_saw(net, "apipa")
 		s += "   Connection-specific DNS Suffix  . :\n"
 		if all:
 			s += "   DHCP Enabled. . . . . . . . . . . : Yes\n   Autoconfiguration Enabled . . . . : Yes\n"
@@ -131,6 +168,8 @@ static func _where(net: Dictionary, ip: String) -> String:
 		return "lan"
 	if ip.begins_with("192.168.1."):
 		return "lan_missing"
+	if _private(ip):
+		return "private"  # another private network: nothing here routes to it, whatever the fault
 	return "internet"
 
 
@@ -138,6 +177,7 @@ static func _ping(net: Dictionary, args: Array) -> String:
 	var target: String = args[0]
 	var ip := _resolve(net, target)
 	if ip == "":
+		_name_failed(net)
 		return "Ping request could not find host %s. Please check the name and try again." % target
 	var where := _where(net, ip)
 	if where == "noroute":
@@ -153,11 +193,16 @@ static func _ping(net: Dictionary, args: Array) -> String:
 				times.append(0)
 			"lan_missing":
 				s += "Reply from %s: Destination host unreachable.\n" % net.ip
+			"private":
+				s += "Request timed out.\n"
+				got = 0
 			_:
 				if net.fault == "wan":
 					s += "Request timed out.\n"
 					got = 0
+					_saw(net, "ip_dead")
 				else:
+					_reached(net, target)
 					var ms: int = net.ms + [0, 1, 0, 2][i]
 					s += "Reply from %s: bytes=32 time=%dms TTL=%d\n" % [ip, ms, 64 - TRANSIT_HOPS]
 					times.append(ms)
@@ -187,9 +232,12 @@ static func _nslookup(net: Dictionary, args: Array) -> String:
 		return s + "*** %s can't find %s: Non-existent domain" % [net.dns_name, target]
 	if _fqdn(net, target) != "":
 		return s + "Name:    %s\nAddress:  %s" % [_fqdn(net, target), net.dc]
+	if net.fault == "wan" or net.fault == "dns":
+		_name_failed(net)
 	if net.fault == "wan":
 		return s + "DNS request timed out.\n    timeout was 2 seconds.\n*** Request to %s timed-out" % net.dns_name
 	if net.fault == "ok":
+		_saw(net, "names")  # DC01 forwarded an outside query and got an answer back
 		if target.is_valid_ip_address():  # reverse lookup of a public address
 			var ptr: String = {"1.1.1.1": "one.one.one.one", "8.8.8.8": "dns.google"}.get(target, "")
 			return s + ("Non-authoritative answer:\nName:    %s\nAddress:  %s" % [ptr, target] if ptr != "" else "*** %s can't find %s: Non-existent domain" % [net.dns_name, target])
@@ -205,8 +253,11 @@ static func _nslookup_public(net: Dictionary, target: String, server: String) ->
 			return "*** Can't find address for server %s: Server failed" % server
 		return "DNS request timed out.\n    timeout was 2 seconds.\nServer:  UnKnown\nAddress:  %s\n\nDNS request timed out.\n    timeout was 2 seconds.\n*** Request to UnKnown timed-out" % ip
 	if net.fault != "dns" and net.fault != "ok":  # WAN down (or no route): nothing outside answers
+		if net.fault == "wan":
+			_saw(net, "ip_dead")
 		return "DNS request timed out.\n    timeout was 2 seconds.\nServer:  UnKnown\nAddress:  %s\n\nDNS request timed out.\n    timeout was 2 seconds.\n*** Request to UnKnown timed-out" % ip
 	var s := "Server:  UnKnown\nAddress:  %s\n\n" % ip
+	_saw(net, "outside" if net.fault == "ok" else "ip_ok")  # the query reached a server on the internet
 	if target.is_valid_ip_address() or _fqdn(net, target) != "":
 		return s + "*** UnKnown can't find %s: Non-existent domain" % target
 	return s + "Non-authoritative answer:\nName:    %s\nAddress:  %s" % [target, _public_ip(target)]
@@ -220,6 +271,7 @@ static func _tracert(net: Dictionary, args: Array) -> String:
 	var target: String = args[0]
 	var ip := _resolve(net, target)
 	if ip == "":
+		_name_failed(net)
 		return "Unable to resolve target system name %s." % target
 	var shown: String = _fqdn(net, target) if _fqdn(net, target) != "" else target
 	var s := ("Tracing route to %s over a maximum of 30 hops\n\n" % ip if target == ip
@@ -233,7 +285,12 @@ static func _tracert(net: Dictionary, args: Array) -> String:
 		"lan_missing":
 			return s + "  1  %s  reports: Destination host unreachable.\n\nTrace complete." % net.ip
 	s += "  1    <1 ms    <1 ms    <1 ms  %s\n" % net.gw
+	if where == "private":  # the gateway has nowhere to send it
+		for h in range(2, 6):
+			s += "  %d     *        *        *     Request timed out.\n" % h
+		return s + "(stopped: nothing answers past the gateway)"
 	if net.fault == "wan":
+		_saw(net, "ip_dead")
 		for h in range(2, 6):
 			s += "  %d     *        *        *     Request timed out.\n" % h
 		return s + "(stopped: nothing answers past the gateway)"
@@ -242,7 +299,35 @@ static func _tracert(net: Dictionary, args: Array) -> String:
 	for h in hops.size():
 		var ms: int = maxi(1, net.ms - 6 + h * 2) if h < hops.size() - 1 else net.ms
 		s += "  %d  %s  %s  %s  %s\n" % [h + 2, _ms(ms), _ms(ms + 1), _ms(ms), hops[h]]
+	_reached(net, target)
 	return s + "\nTrace complete."
+
+
+## Private or link-local addresses off this subnet (10/8, 172.16/12, 192.168/16, 169.254/16):
+## not the internet, so they prove nothing either way.
+static func _private(ip: String) -> bool:
+	var o := ip.split(".")
+	if o.size() != 4:
+		return false
+	var a := int(o[0])
+	var b := int(o[1])
+	return a == 10 or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168) or (a == 169 and b == 254)
+
+
+## An outside name that didn't resolve, on a PC that has a lease (so it did ask DC01).
+static func _name_failed(net: Dictionary) -> void:
+	if not _no_lease(net):
+		_saw(net, "name_fail")
+
+
+## An internet host answered (ping replies, tracert completes).
+static func _reached(net: Dictionary, target: String) -> void:
+	if net.fault == "ok":
+		_saw(net, "outside")
+		if not target.is_valid_ip_address():
+			_saw(net, "names")  # its name resolved through DC01 first
+	else:
+		_saw(net, "ip_ok")
 
 
 static func _ms(n: int) -> String:

@@ -940,10 +940,10 @@ func _make_network(c: Dictionary) -> Dictionary:
 		"subject": "The internet is down!",
 		"body": "%s: \"Nobody in the office can get on the internet. Clients are waiting!\"" % c.first,
 		"info_title": "On the phone: %s types what you read out (%s)" % [c.first, host],
-		"info": "%s has a command prompt open on %s and will type whatever you tell them.\nRun a command below (try ipconfig, ping, nslookup, tracert).\n" % [c.first, host],
+		"info": "%s has a command prompt open on %s and will type whatever you tell them.\nRun a command below (try ipconfig, ping, nslookup, tracert). Name the fault once a test shows it: a guess counts against you, even a lucky one.\n" % [c.first, host],
 		"term": term,
 		"prompt": "C:\\Users\\%s>" % c.sam,
-		"question": "Where's the fault?",
+		"question": "Test it on their PC, then: where's the fault?",
 		"options": [
 			"DNS: the DC can't resolve outside names",
 			"WAN/ISP: the internet link is down",
@@ -956,8 +956,10 @@ func _make_network(c: Dictionary) -> Dictionary:
 			["Outside IPs answer, but names don't resolve through DC01. Try nslookup google.com 8.8.8.8 to compare.",
 				"The gateway answers, but nothing past it does: ping 1.1.1.1 times out and tracert stops after the first hop.",
 				"Look at the address: 169.254.x.x with no gateway means the PC never got a lease."][v],
-			"Pick \"%s\"." % ["DNS: the DC can't resolve outside names", "WAN/ISP: the internet link is down", "DHCP: PCs aren't getting a lease"][v],
+			"%s, then pick \"%s\"." % [["Run ping 1.1.1.1 and nslookup google.com", "Run ping 1.1.1.1", "Run ipconfig"][v],
+				["DNS: the DC can't resolve outside names", "WAN/ISP: the internet link is down", "DHCP: PCs aren't getting a lease"][v]],
 		],
+		"proof": [["ip_ok", "name_fail"], ["ip_dead"], ["apipa"]][v],  # what a test must have shown (terminal.gd)
 		"explain": ["IPs answer (ping 1.1.1.1 replies, tracert completes) but outside names don't resolve. nslookup shows the DC answering for its own domain but returning \"Server failed\" for everything else, so its forwarding is broken (nslookup google.com 8.8.8.8 works, proving it). Next: find out why it can't forward.",
 			"The gateway replies but nothing past it does: ping 1.1.1.1 times out and tracert dies after hop 1. Names fail too, only because the DNS server can't reach the internet either. It's the WAN link. Next: find out why.",
 			"ipconfig shows a 169.254 address with no gateway, and renewing the lease can't reach a DHCP server: the PC has no lease. Next: find out why the DHCP server isn't answering."][v],
@@ -1151,49 +1153,34 @@ func _follow_network(f: Dictionary) -> Dictionary:
 
 
 ## Step 3 of a network ticket: back on the PC's command prompt (now healed), prove the fix worked.
-## The proof is the test that failed before; the wrong options all passed while it was still broken.
+## Day 26: no options to pick from: the player runs the test that failed before, then presses Done.
+## "proof" lists what that test must have shown since the fix (terminal.gd net.seen); else it escalates.
 func _network_verify(fault: String, first: String) -> Dictionary:
-	var options: Array = []
-	var explain := ""
-	match fault:
-		"dns":
-			options = [
-				"nslookup google.com now gets an answer from DC01",
-				"ping 1.1.1.1 replies",
-				"nslookup google.com 8.8.8.8 answers",
-				"ping dc01 replies",
-			]
-			explain = "The test that failed before has to pass now: DC01 itself resolving an outside name. Pinging 1.1.1.1, asking 8.8.8.8 and pinging DC01 all worked while it was broken, so they prove nothing. nslookup asks DC01 directly, so a stale entry in the PC's own cache can't mislead you."
-		"wan":
-			options = [
-				"ping 1.1.1.1 replies and tracert gets past the gateway",
-				"ping 192.168.1.1 (the router) replies and nslookup dc01 answers",
-				"tracert dc01 completes",
-				"ipconfig shows a 192.168.1.x address and a gateway",
-			]
-			explain = "The link was the fault, so prove traffic gets past the router: an outside address replies and tracert goes beyond hop 1. The router, DC01 and the PC's address all worked during the outage."
-		_:  # dhcp
-			options = [
-				"After ipconfig /renew: a 192.168.1.x lease with a gateway, and ping 1.1.1.1 replies",
-				"ipconfig still shows 169.254: the fix didn't work, escalate it",
-				"DC01's DHCP Server service shows Running and the scope has free addresses",
-				"ping 127.0.0.1 replies",
-			]
-			explain = "The PC keeps its 169.254 address until it asks again (Windows retries every few minutes), so have them run ipconfig /renew. A real lease with a gateway, then a reply from outside, proves clients get addresses. The service and scope status don't prove that, and loopback answers even with no network."
+	var explain: String = {
+		"dns": "The test that failed before has to pass now: DC01 resolving an outside name. Pinging 1.1.1.1, asking 8.8.8.8 and pinging DC01 all worked while it was broken, so on their own they prove nothing. A ping by name that replies shows it too, but nslookup is the clean test: it asks DC01 directly, so the PC's own DNS cache can't mislead you.",
+		"wan": "The link was the fault, so prove traffic gets past the router again: an outside address answering from the PC. The router, DC01 and the PC's own address all answered during the outage too, so they prove nothing.",
+		"dhcp": "The PC keeps its 169.254 address until it asks again (Windows only retries every few minutes by itself), so ipconfig /renew comes first. A real lease with a gateway, then a reply from outside, proves clients get addresses. The DHCP service showing Running doesn't prove clients get addresses, and pinging 127.0.0.1 answers even with no network.",
+	}[fault]
 	var why: String = {
 		"dns": "Before the fix, DC01 couldn't resolve outside names. Repeat that exact test: nslookup google.com, answered by DC01.",
-		"wan": "Before the fix, nothing past the router answered. Repeat that: ping 1.1.1.1 and tracert past the first hop.",
+		"wan": "Before the fix, nothing past the router answered. Repeat that: ping 1.1.1.1 (or tracert it past the first hop).",
 		"dhcp": "The PC keeps its old 169.254 address until it asks again: run ipconfig /renew first, then test the internet.",
-	}.get(fault, "")
+	}[fault]
+	var todo: String = {
+		"dns": "Run nslookup google.com and check DC01 answers it, then press Done.",
+		"wan": "Run ping 1.1.1.1 and check it replies, then press Done.",
+		"dhcp": "Run ipconfig /renew, then ping 1.1.1.1 and check it replies, then press Done.",
+	}[fault]
 	return {
 		"name": "Verify",
 		"info_add": "\n--- %s Back on the phone with %s: prove it from their PC before you close it ---\n" % [
 			"The internet link is back up." if fault == "wan" else "Fix applied.", first],
-		"question": "Which result proves it's fixed?",
-		"options": options,
+		"question": "Prove it's fixed: run the test that failed before on %s's PC, then press Done" % first,
+		"options": ["Done: it's proven fixed"],
 		"answer": 0,
+		"proof": {"dns": ["names"], "wan": ["outside"], "dhcp": ["lease", "outside"]}[fault],
 		"hints": ["Prove it with the test that failed before the fix, run on %s's PC. Anything that worked while it was broken proves nothing." % first,
-			why, "Pick \"%s\"." % options[0]],
+			why, todo],
 		"explain": explain,
 		"live": true,
 		"term_fault": "renew" if fault == "dhcp" else "ok",

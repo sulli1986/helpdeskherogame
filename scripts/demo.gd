@@ -12,6 +12,7 @@ const WRONG_AT := 99.0      # one deliberate wrong call after the feature (off s
 const SEED := 1
 const MENU_AT := 22.5       # Day 21: back to the title screen to show the new rank (not in the timeline since Day 22)
 const QUICK := true         # Day 22: two tickets in one clip, so skip the extras and keep the pauses short
+const NET_PACE := 0.6       # Day 26: the Network Map fix runs quicker, so the clip reaches the new Verify step
 
 var main: Node
 var desk: Node
@@ -57,10 +58,11 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 25: a leaver being let go right now: ask who gets the mailbox, then offboard them in Accounts.
+	# Day 26: the internet is down: ipconfig shows 169.254, start DC01's DHCP service on the Network
+	# Map, then prove it from the PC (ipconfig /renew, ping 1.1.1.1) and press Done.
 	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the one ticket
-	desk.gen_demo = {"leaver_who": "hr", "leaver_when": "now", "leaver_reply": true}
-	desk.first_kind = "leaver"
+	desk.gen_demo = {"net_fault": "dhcp", "net_sub": 0}
+	desk.first_kind = "network"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
 	desk.elapsed = 150.0  # late morning
@@ -93,13 +95,14 @@ func _process(delta: float) -> void:
 	if _step_t > 0.0:
 		return
 	if desk.current.is_empty() or desk._answered:
+		var same_ticket: bool = not desk.current.is_empty() and desk.current.get("step_no", 1) > 1 and desk.queue.has(desk.current)
 		desk.next_ticket()
 		_typing.clear()
 		_plan.clear()
-		_step_t = READ_TIME
+		_step_t = 1.0 if same_ticket else READ_TIME  # Day 26: the next step of the same ticket needs no re-reading
 	elif desk.current.has("term") and desk.current.get("term_live", true) and desk.current.get("demo_typed", 0) != desk.current.get("step_no", 1):
 		desk.current.demo_typed = desk.current.get("step_no", 1)  # Day 4: investigate in the command prompt
-		_typing = ["ping 1.1.1.1", "nslookup google.com"]
+		_typing = {"dns": ["ping 1.1.1.1", "nslookup google.com"], "wan": ["ping 1.1.1.1"]}.get(desk.current.term.fault, ["ipconfig"])  # Day 26: the test that shows it
 		if desk.current.get("step_no", 1) > 1:  # Day 6: the verify step: prove the fix from the PC
 			_typing = ["ipconfig /renew", "ping 1.1.1.1"] if desk.current.term.fault == "renew" else ["nslookup google.com", "ping 1.1.1.1"]
 			if desk.current.get("follow", false):  # Day 24: the link is back: out past the router
@@ -412,6 +415,8 @@ func _plan_office(t: Dictionary) -> void:
 		_plan.append([nm.act.bind(f, dev), 0.1])
 		_plan.append([_scroll_to_end if key != "dns1" else func() -> void: _scroll_to(nm.focus), 1.6])
 	_plan.append([desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + 1.0])
+	for move in _plan:
+		move[1] *= NET_PACE
 
 
 ## Day 24: back from hold after an ISP outage: the ISP says it's fixed, but the modem's internet light

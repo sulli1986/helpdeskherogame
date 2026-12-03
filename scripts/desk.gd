@@ -251,7 +251,16 @@ func answer(i: int) -> void:
 		current.acct_ok = problems.is_empty()
 		_resolve(problems.is_empty(), i)
 		return
-	_resolve(i == current.answer, i)
+	var ok: bool = i == current.answer
+	current.erase("proof_ok")
+	if ok and current.has("proof") and current.has("term"):  # Day 26: a network diagnosis or proof needs the test behind it
+		var missing: Array = Terminal.check(current.term, current.proof)
+		if not missing.is_empty():
+			ok = false
+			current.proof_ok = false
+			var lead := "" if current.get("step_name", "") == "Verify" else "Right fault, but you named it before a test showed it.\n"
+			current.explain = "%s%s.\n%s" % [lead, ".\n".join(missing), current.explain]
+	_resolve(ok, i)
 
 
 ## T: flip between the Ticket tab and the tool this ticket needs (Accounts if none).
@@ -412,6 +421,11 @@ func _advance_step(t: Dictionary) -> void:
 	t.term_live = st.get("live", false)  # this step reopens the command prompt
 	if st.has("term_fault"):
 		t.term.fault = st.term_fault
+	if st.has("proof"):  # Day 26: only tests run from now on count as proof
+		t.proof = st.proof
+		t.term.seen = []
+	else:
+		t.erase("proof")
 	for k in ["question", "explain"]:
 		t[k] = st[k]
 	if st.has("fu"):  # held right at this step, it comes back later (an ISP outage)
@@ -733,7 +747,9 @@ func _mark_options(chosen: int) -> void:
 	for i in btns.size():
 		var b: Button = btns[i]
 		b.disabled = true
-		if i == current.answer:
+		if i == chosen and not current.get("proof_ok", true):  # the right pick, with no test behind it
+			b.add_theme_stylebox_override("disabled", UI.box(UI.BAD.darkened(0.55), 6, 8))
+		elif i == current.answer:
 			b.add_theme_stylebox_override("disabled", UI.box(UI.GOOD.darkened(0.55), 6, 8))
 		elif i == chosen:
 			b.add_theme_stylebox_override("disabled", UI.box(UI.BAD.darkened(0.55), 6, 8))
