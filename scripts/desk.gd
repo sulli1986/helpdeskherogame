@@ -14,6 +14,7 @@ extends Control
 
 signal shift_ended(stats: Dictionary)
 signal cash_earned(amount: int, resolved: bool)  # resolved: the ticket is closed (not just one step)
+signal ticket_closed(info: Dictionary)  # every step done (or held): kind, ok, priority, left, follow, verified (achievements.gd)
 
 const Tickets := preload("res://scripts/tickets.gd")
 const UI := preload("res://scripts/ui.gd")
@@ -409,6 +410,10 @@ func _resolve(ok: bool, i: int) -> void:
 		_advance_step(current)
 	else:
 		_remove(current)
+		ticket_closed.emit({"kind": current.kind, "ok": ok, "priority": current.priority,
+			"left": clampf(1.0 - current.age / current.sla, 0.0, 1.0), "held": current.get("parked", false),
+			"follow": current.get("follow", false) and not current.get("parked", false),
+			"verified": ok and current.get("step_name", "") == "Verify"})
 
 
 ## Load a multi-step ticket's next step into it. It stays in the queue (SLA still running) and
@@ -586,6 +591,7 @@ func _end(reason: String) -> void:
 	shift_ended.emit({
 		"cash": cash, "solved": solved, "correct": correct, "breaches": breaches,
 		"rep": int(maxf(rep, 0.0)), "reason": reason, "hints": hints_asked, "returned": returned,
+		"at_five": reason.begins_with("5:00pm"),  # made it to 5pm (the client didn't walk)
 	})
 
 
@@ -788,6 +794,10 @@ func _sfx(id: String) -> void:
 func _update_sound_btn(muted: bool) -> void:
 	_sound_btn.text = "Sound: off" if muted else "Sound: on"
 	_sound_btn.tooltip_text = "Toggle sound (M)"
+
+
+func show_toast(text: String, colour: Color) -> void:
+	_show_toast(text, colour)
 
 
 func _show_toast(text: String, colour: Color) -> void:

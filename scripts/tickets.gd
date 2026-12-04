@@ -503,6 +503,8 @@ func _make_phish(c: Dictionary) -> Dictionary:
 func _make_lockout(c: Dictionary) -> Dictionary:
 	var genuine := rng.randf() < 0.65
 	var exec := rng.randf() < 0.3
+	genuine = demo.get("lockout_genuine", genuine)  # the clip can pick the case it shows
+	exec = demo.get("lockout_exec", exec)
 	var title: String = "Director" if exec else _pick(["Office Manager", "Accounts", "Reception", "Project Lead"])
 	var acct := _directory(c, title)
 	var u: Dictionary = acct.users[acct.target]

@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 27 — 2026-12-05
+- Earn achievements: fifteen goals that last your whole career, from your first fix and your first urgent P1 ticket to closing every kind of ticket at least once
+- A banner pops up the moment you earn one, and your shift report lists the new ones. Some take a whole shift: ten tickets right, no wrong calls or SLA breaches, $3,000 earned, or making it to 5pm with your reputation under 25
+- Tap Achievements on the title screen or the shift report to see the full list and your progress. Already played? The career ones you've earned (100 tickets, 10 shifts, a promotion) are waiting when you log in. Guests earn them too, but only logged-in players keep them
+
 ## Day 26 — 2026-12-04
 - Prove it, don't pick it: once you've fixed an internet outage, prove it yourself in the caller's command prompt, then press Done. No more choosing which result proves the fix
 - Test before you name the fault: a 169.254 address from ipconfig, an outside ping that times out, or names failing while 1.1.1.1 answers. Name it before a test has shown it and it counts as a guess, even when you're right

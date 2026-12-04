@@ -7,6 +7,7 @@ const Api := preload("res://scripts/api.gd")
 const Desk := preload("res://scripts/desk.gd")
 const Title := preload("res://scripts/title.gd")
 const Career := preload("res://scripts/career.gd")
+const Achievements := preload("res://scripts/achievements.gd")
 
 const CASH_SAVE_DELAY := 2.0  # save shortly after earning, batching quick tickets
 
@@ -19,10 +20,18 @@ var summary: PanelContainer
 var _summary_text: Label
 var _promo_text: Label
 var _news_corner: MarginContainer
+var _ach_banner: PanelContainer   # "Achievement unlocked" slides in at the top, one at a time
+var _ach_banner_label: Label
+var _ach_queue: Array = []        # unlocked entries still to show
+var _ach_banner_t := 0.0
+var _ach_shift: Array = []        # names unlocked this shift, for the shift report
+var _ach_panel: PanelContainer    # the full list (title screen and shift report)
+var _ach_list: VBoxContainer
 
 # Career (persisted). coins = career cash; that's what the leaderboard ranks.
 # rank = index into Career.RANKS (Day 21), earned at the end-of-shift promotion review.
-var career := {"coins": 0, "shifts": 0, "solved": 0, "best": 0, "rank": 0}
+# ach / kinds (Day 27) = bitmasks of achievements earned and ticket kinds closed right (achievements.gd).
+var career := {"coins": 0, "shifts": 0, "solved": 0, "best": 0, "rank": 0, "ach": 0, "kinds": 0}
 var playtime := 0.0
 var _logged_in := false
 var _save_seq := 0  # bumps on every save; newest copy (server vs browser) wins on load
@@ -61,6 +70,7 @@ func _ready() -> void:
 	title.guest_requested.connect(func() -> void:
 		_logged_in = false
 		start_shift())
+	title.achievements_requested.connect(show_achievements)
 	title.logout_requested.connect(func() -> void:
 		api.logout()
 		_logged_in = false
@@ -79,8 +89,10 @@ func _ready() -> void:
 	pad.add_child(desk)
 	desk.shift_ended.connect(_on_shift_ended)
 	desk.cash_earned.connect(_on_cash_earned)
+	desk.ticket_closed.connect(func(info: Dictionary) -> void: _unlocked(Achievements.on_ticket(career, info)))
 
 	_build_summary()
+	_build_achievements()
 
 	# What's new button (bottom-left) + panel
 	_news_corner = MarginContainer.new()
@@ -126,6 +138,7 @@ func _fit_ui_scale() -> void:
 
 
 func _process(delta: float) -> void:
+	_tick_banner(delta)
 	if desk.running:
 		playtime += delta
 	if title.visible:
@@ -151,6 +164,8 @@ func _process(delta: float) -> void:
 func start_shift() -> void:
 	title.visible = false
 	summary.visible = false
+	_ach_panel.visible = false
+	_ach_shift.clear()
 	_news_corner.visible = false  # it sat over the ticket on phones; V still opens What's new
 	desk.pay_mult = Career.pay_mult(int(career.rank))
 	desk.start()
@@ -177,17 +192,20 @@ func _on_shift_ended(stats: Dictionary) -> void:
 	if review.promoted:
 		_sfx("promo")
 		track("promoted", {"rank": career.rank})
+	_unlocked(Achievements.on_shift(career, stats))
 	if _logged_in:
 		save_game()
 	var acc := 0 if int(stats.solved) == 0 else int(round(100.0 * stats.correct / stats.solved))
 	var stars := 1 + int(acc >= 60) + int(acc >= 80) + int(stats.breaches <= 2) + int(stats.cash >= 3000)
 	var hints := int(stats.get("hints", 0))
 	var back := int(stats.get("returned", 0))
-	_summary_text.text = "%s\n\nEarned: $%s\nTickets: %d worked, %d right (%d%%)\nSLA breaches: %d\nReputation: %d/100%s%s\n\n%s\n\nCareer: $%s%s" % [
+	_summary_text.text = "%s\n\nEarned: $%s\nTickets: %d worked, %d right (%d%%)\nSLA breaches: %d\nReputation: %d/100%s%s\n\n%s%s\n\nCareer: $%s%s" % [
 		stats.reason, UI.money(stats.cash), stats.solved, stats.correct, acc, stats.breaches, stats.rep,
 		"\nAsked a senior: %d hint%s" % [hints, "" if hints == 1 else "s"] if hints > 0 else "",
 		"\nBack from hold: %d ticket%s" % [back, "" if back == 1 else "s"] if back > 0 else "",
-		"★".repeat(stars) + "☆".repeat(5 - stars), UI.money(career.coins),
+		"★".repeat(stars) + "☆".repeat(5 - stars),
+		"\nNew achievement%s: %s" % ["" if _ach_shift.size() == 1 else "s", ", ".join(_ach_shift)] if not _ach_shift.is_empty() else "",
+		UI.money(career.coins),
 		"" if _logged_in or _demo else "\n(Guest: log in to save your career)"]
 	summary.visible = true
 	_news_corner.visible = not _demo
@@ -200,15 +218,19 @@ func _on_logged_in(_username: String, save: Dictionary) -> void:
 	var local: Dictionary = api.load_local()
 	var server_rank: Variant = save.get("rank")  # kept: an older day build's local copy has no rank
 	var newer_locally := int(local.get("seq", -1)) > int(save.get("seq", 0))
+	var server_bits := [int(save.get("ach", 0)), int(save.get("kinds", 0))]  # Day 27: bitmasks, kept from both copies
 	if newer_locally:
 		save = local
 	_save_seq = int(save.get("seq", 0))
 	for k in career.keys():
 		career[k] = int(save.get(k, 0))
+	career["ach"] = int(career.ach) | server_bits[0] | int(local.get("ach", 0))
+	career["kinds"] = int(career.kinds) | server_bits[1] | int(local.get("kinds", 0))
 	# Saves from before Day 21 have no rank: start at the rank their ticket count already covers.
 	# A rank in either copy wins (the higher one); only when neither has one is it set from tickets.
 	var ranks: Array = [save.get("rank"), server_rank].filter(func(v: Variant) -> bool: return v != null)
 	career.rank = Career.clamp_rank(int(ranks.max()) if not ranks.is_empty() else Career.from_tickets(int(career.solved)))
+	Achievements.on_login(career)  # saves from before Day 27: the career-wide ones they've already earned
 	playtime = float(save.get("playtime", 0))
 	title.show_logged_in(api.username, career)
 	api.request_leaderboard()
@@ -282,3 +304,90 @@ func _build_summary() -> void:
 			title.show_logged_in(api.username, career)
 		api.request_leaderboard())
 	row.add_child(menu)
+	var ach := Button.new()
+	ach.text = "Achievements"
+	ach.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ach.pressed.connect(show_achievements)
+	row.add_child(ach)
+
+
+# ------------------------------------------------------------------ achievements (Day 27)
+## Newly earned achievements: a banner each (queued), a fanfare, and a line on the shift report.
+func _unlocked(entries: Array) -> void:
+	for e in entries:
+		_ach_queue.append(e)
+		_ach_shift.append(e.name)
+		track("achievement", {"id": e.id})
+	if not entries.is_empty() and _logged_in:
+		_cash_save_timer = CASH_SAVE_DELAY
+
+
+func _tick_banner(delta: float) -> void:
+	if _ach_banner_t > 0.0:
+		_ach_banner_t -= delta
+		_ach_banner.modulate.a = clampf(_ach_banner_t / 0.5, 0.0, 1.0)
+		if _ach_banner_t <= 0.0:
+			_ach_banner.visible = false
+		return
+	if _ach_queue.is_empty():
+		return
+	var e: Dictionary = _ach_queue.pop_front()
+	_ach_banner_label.text = "★ Achievement unlocked: %s\n%s" % [e.name, e.about]
+	_ach_banner.visible = true
+	move_child(_ach_banner, -1)
+	_ach_banner.modulate.a = 1.0
+	_ach_banner_t = 3.2
+	_sfx("promo")
+
+
+func _build_achievements() -> void:
+	_ach_banner = PanelContainer.new()
+	_ach_banner.visible = false
+	_ach_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ach_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_ach_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_ach_banner.offset_top = 60
+	_ach_banner.custom_minimum_size = Vector2(400, 0)
+	_ach_banner.add_theme_stylebox_override("panel", UI.box(UI.PANEL.lightened(0.08), 10, 14, UI.GOOD))
+	add_child(_ach_banner)
+	_ach_banner_label = UI.wrap(UI.label(_ach_banner, "", 17, UI.GOOD))
+	_ach_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	_ach_panel = PanelContainer.new()
+	_ach_panel.visible = false
+	_ach_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		_ach_panel.set("offset_" + side, 24.0 if side in ["left", "top"] else -24.0)
+	_ach_panel.add_theme_stylebox_override("panel", UI.box(UI.PANEL.lightened(0.05), 12, 20, UI.ACCENT))
+	add_child(_ach_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	_ach_panel.add_child(v)
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	var t := UI.label(head, "Achievements", 24, UI.ACCENT)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close := Button.new()
+	close.text = "Close"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func() -> void: _ach_panel.visible = false)
+	head.add_child(close)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	_ach_list = VBoxContainer.new()
+	_ach_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ach_list.add_theme_constant_override("separation", 8)
+	scroll.add_child(_ach_list)
+
+
+func show_achievements() -> void:
+	for c in _ach_list.get_children():
+		c.queue_free()
+	UI.wrap(UI.label(_ach_list, "%d of %d earned.%s" % [Achievements.count(career), Achievements.LIST.size(),
+		"" if _logged_in or _demo else " Playing as a guest: only logged-in players keep them."], 15, UI.MUTED))
+	for line in Achievements.lines(career):
+		UI.wrap(UI.label(_ach_list, line.text, 16, UI.GOOD if line.got else UI.MUTED))
+	_ach_panel.visible = true
+	move_child(_ach_panel, -1)

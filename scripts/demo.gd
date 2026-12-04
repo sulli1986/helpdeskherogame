@@ -12,6 +12,7 @@ const WRONG_AT := 99.0      # one deliberate wrong call after the feature (off s
 const SEED := 1
 const MENU_AT := 22.5       # Day 21: back to the title screen to show the new rank (not in the timeline since Day 22)
 const QUICK := true         # Day 22: two tickets in one clip, so skip the extras and keep the pauses short
+const ACH_LIST_AT := 19.6   # Day 27: open the Achievements list after the unlock banners
 const NET_PACE := 0.6       # Day 26: the Network Map fix runs quicker, so the clip reaches the new Verify step
 
 var main: Node
@@ -45,12 +46,18 @@ func start(m: Node) -> void:
 		{"username": "TierOneTom", "coins": 48210}, {"username": "PatchTuesdayQueen", "coins": 39870},
 		{"username": "DNSdetective", "coins": 21540, "rank": 3}, {"username": "DemoTech", "coins": 8730, "rank": 2},
 	])
-	# An Analyst I career (Day 21's +5% pay); the Day 22 clip ends before the shift does.
-	main.career = {"coins": 8420, "shifts": 3, "solved": 38, "best": 2900, "rank": 1}
+	# An Analyst I career (Day 21's +5% pay), one ticket short of 100 for Day 27's "Century".
+	var Ach := preload("res://scripts/achievements.gd")
+	main.career = {"coins": 8420, "shifts": 6, "solved": 99, "best": 2900, "rank": 1,
+		"ach": Ach.bit("first") | Ach.bit("promoted") | Ach.bit("round") | Ach.bit("solo"), "kinds": 0b10111011}
+	main._ach_banner.offset_top = 290.0  # below the clip's title overlay and the top bar
+	main._ach_panel.offset_top = 240.0
+	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
 		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
 		[0.0, _start_shift],
+		[ACH_LIST_AT, main.show_achievements],  # Day 27: the full list, with the three just earned
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
@@ -58,11 +65,11 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 26: the internet is down: ipconfig shows 169.254, start DC01's DHCP service on the Network
-	# Map, then prove it from the PC (ipconfig /renew, ping 1.1.1.1) and press Done.
+	# Day 27: a director locked out (P1, verified): unlock them fast and three achievements pop:
+	# Firefighter (a P1), Quick draw (most of the SLA left) and Century (the 100th ticket).
 	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the one ticket
-	desk.gen_demo = {"net_fault": "dhcp", "net_sub": 0}
-	desk.first_kind = "network"
+	desk.gen_demo = {"lockout_genuine": true, "lockout_exec": true}
+	desk.first_kind = "lockout"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
 	desk.elapsed = 150.0  # late morning

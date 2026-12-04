@@ -121,6 +121,10 @@ function cleanSave(b: Record<string, unknown>) {
   // Career rank (Day 21). Only builds that know it send it: the save upsert keeps the highest rank
   // stored, and a save with no rank yet lets the game start the player at their ticket count's rank.
   if (b.rank !== undefined) (out.data as Record<string, number>).rank = int(b.rank, 20);
+  // Achievements (Day 27): bitmasks of achievements earned and ticket kinds closed right. The save
+  // upsert ORs them with what's stored, so an older day build (which sends neither) can't wipe them.
+  if (b.ach !== undefined) (out.data as Record<string, number>).ach = int(b.ach, 0x3fffffff);
+  if (b.kinds !== undefined) (out.data as Record<string, number>).kinds = int(b.kinds, 0x3fffffff);
   return out;
 }
 
@@ -186,8 +190,11 @@ async function handle(req: Request): Promise<Response> {
     const w = await db.prepare(
       `INSERT INTO saves (user_id, coins, data, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET coins = excluded.coins,
-         data = CASE WHEN json_extract(saves.data, '$.rank') IS NULL THEN excluded.data
+         data = json_set(
+                CASE WHEN json_extract(saves.data, '$.rank') IS NULL THEN excluded.data
                 ELSE json_set(excluded.data, '$.rank', MAX(json_extract(saves.data, '$.rank'), COALESCE(json_extract(excluded.data, '$.rank'), 0))) END,
+                '$.ach', COALESCE(json_extract(saves.data, '$.ach'), 0) | COALESCE(json_extract(excluded.data, '$.ach'), 0),
+                '$.kinds', COALESCE(json_extract(saves.data, '$.kinds'), 0) | COALESCE(json_extract(excluded.data, '$.kinds'), 0)),
          updated_at = excluded.updated_at
        WHERE COALESCE(json_extract(saves.data, '$.seq'), 0) <= COALESCE(json_extract(excluded.data, '$.seq'), 0)
        RETURNING coins`,

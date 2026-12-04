@@ -4,9 +4,11 @@ extends Control
 signal start_requested
 signal guest_requested
 signal logout_requested
+signal achievements_requested
 
 const UI := preload("res://scripts/ui.gd")
 const Career := preload("res://scripts/career.gd")
+const Achievements := preload("res://scripts/achievements.gd")
 
 var _api: Node
 var _login_box: VBoxContainer
@@ -18,6 +20,7 @@ var _pass: LineEdit
 var _status: Label
 var _board: Label
 var _layout: BoxContainer
+var _ach_btn: Button
 var _me := ""
 
 
@@ -88,6 +91,8 @@ func _ready() -> void:
 	go.custom_minimum_size = Vector2(0, 46)
 	go.add_theme_font_size_override("font_size", 20)
 	go.pressed.connect(func() -> void: start_requested.emit())
+	_ach_btn = _button(_career_box, "Achievements")
+	_ach_btn.pressed.connect(func() -> void: achievements_requested.emit())
 	var out := _button(_career_box, "Log out")
 	out.flat = true
 	out.pressed.connect(func() -> void: logout_requested.emit())
@@ -95,7 +100,7 @@ func _ready() -> void:
 	_status = UI.wrap(UI.label(box, "", 14, Color(1, 0.7, 0.6)))
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	var how := UI.wrap(UI.label(box, "How to play: open a ticket, read the evidence, pick the fix (tap it, or keys 1-4). Tools open in their own tabs beside the ticket: fix lockouts, access requests and MFA attacks on the Accounts tab, driver problems on the Remote Control tab, reported emails on the Mail Console tab, printers and internet outages on the Network Map tab, and new laptops on the Imaging Bench tab (T), then press Done (or Fixed) on the Ticket tab. Internet down? Test it in the caller's command prompt before you name the fault, and prove the fix the same way. The Messages tab (C) is where you ask the caller for details the ticket leaves out. The Client Wiki tab (W) has each client's notes, like who can approve access to their files. Every shift ends with a promotion review: work enough tickets, then have a good shift to climb from Trainee to Service Delivery Manager, with a pay rise each rank. Stuck? Ask a Senior (H) for a hint, at a quarter of the pay each. Right answers pay more the faster you are. Wrong calls and SLA breaches cost reputation. M toggles sound.", 13, UI.MUTED))
+	var how := UI.wrap(UI.label(box, "How to play: open a ticket, read the evidence, pick the fix (tap it, or keys 1-4). Tools open in their own tabs beside the ticket: fix lockouts, access requests and MFA attacks on the Accounts tab, driver problems on the Remote Control tab, reported emails on the Mail Console tab, printers and internet outages on the Network Map tab, and new laptops on the Imaging Bench tab (T), then press Done (or Fixed) on the Ticket tab. Internet down? Test it in the caller's command prompt before you name the fault, and prove the fix the same way. The Messages tab (C) is where you ask the caller for details the ticket leaves out. The Client Wiki tab (W) has each client's notes, like who can approve access to their files. Earn achievements as you go (see them from the title screen or the shift report). Every shift ends with a promotion review: work enough tickets, then have a good shift to climb from Trainee to Service Delivery Manager, with a pay rise each rank. Stuck? Ask a Senior (H) for a hint, at a quarter of the pay each. Right answers pay more the faster you are. Wrong calls and SLA breaches cost reputation. M toggles sound.", 13, UI.MUTED))
 	how.custom_minimum_size = Vector2(340, 0)
 
 	# Leaderboard
@@ -133,6 +138,7 @@ func show_logged_in(username: String, career: Dictionary) -> void:
 		UI.money(int(career.get("coins", 0))), int(career.get("shifts", 0)),
 		int(career.get("solved", 0)), UI.money(int(career.get("best", 0)))] \
 		+ "\n" + Career.progress_line(int(career.get("rank", 0)), int(career.get("solved", 0)))
+	_ach_btn.text = "Achievements  (%d/%d)" % [Achievements.count(career), Achievements.LIST.size()]
 
 
 func show_leaderboard(rows: Array) -> void:
