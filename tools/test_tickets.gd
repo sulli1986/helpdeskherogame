@@ -144,6 +144,9 @@ func _check(kind: String, t: Dictionary) -> void:
 		_check_rc(kind, t)
 		for pc in t.rc.pcs:
 			text += " " + " ".join([pc.name, pc.user, pc.cpu]).to_lower()
+		for d in t.rc.get("disks", {}).values():
+			for o in d.od + d.local:
+				text += " " + " ".join([o.name, o.path, o.about]).to_lower()
 	if t.has("mail"):
 		_check_mail(kind, t)
 		for x in t.mail.msgs:
@@ -671,6 +674,9 @@ func _check_bench(kind: String, t: Dictionary) -> void:
 ## Toolbox > Remote Control tickets: Done / Hold; the right install must pass, nothing must fail,
 ## and installing on the wrong PC, the wrong model or arch, or the ad must each be caught.
 func _check_rc(kind: String, t: Dictionary) -> void:
+	if t.rc.has("disk"):
+		_check_disk(kind, t)
+		return
 	var R = load("res://scripts/remote.gd")
 	var r: Dictionary = t.rc
 	var goal: Dictionary = r.goal
@@ -1020,3 +1026,111 @@ func _check_proof(kind: String, t: Dictionary) -> void:
 			T.run(cmd, healed)
 		if not T.check(healed, st.proof).is_empty():
 			_fail(kind, "Verify (%s): the hinted tests don't prove it: %s" % [key, str(T.check(healed, st.proof))])
+
+
+## Disk tickets (Day 28): the right clean-up passes, deleting the user's files without a yes fails,
+## and a hold is right exactly when nothing allowed can reach the target.
+func _check_disk(kind: String, t: Dictionary) -> void:
+	var R = load("res://scripts/remote.gd")
+	var T = load("res://scripts/tickets.gd")
+	var r: Dictionary = t.rc
+	var goal: Dictionary = r.goal
+	if t.options.size() != 2 or t.answer != (1 if goal.hold else 0):
+		_fail(kind, "disk options must be Done / Hold, answer matching goal.hold")
+	var mine: Array = r.pcs.filter(func(pc: Dictionary) -> bool: return pc.name == goal.pc)
+	if mine.size() != 1 or mine[0].user != t.user:
+		_fail(kind, "disk: goal.pc isn't the caller's PC")
+		return
+	var d: Dictionary = r.disks[goal.pc]
+	if T.disk_free(d) >= goal.target or T.disk_free(d) <= 0.0:
+		_fail(kind, "disk: starts with %.1f GB free" % T.disk_free(d))
+	if d.sys <= 0.0 or d.apps <= 0.0:
+		_fail(kind, "disk: sizes don't add up")
+	for o in d.od + d.temp + d.local:
+		if o.gb < 0.0:
+			_fail(kind, "disk: negative size")
+	if goal.hold != (T.disk_max_free(d) < goal.target):
+		_fail(kind, "disk: hold must mean nothing allowed reaches the target")
+	if goal.how == "" and not goal.hold:
+		_fail(kind, "disk: no 'how' for a fixable case")
+	for other in r.disks:
+		if other != goal.pc and T.disk_free(r.disks[other]) < goal.target:
+			_fail(kind, "disk: a colleague's PC is full too")
+	if not is_same(r.chat, t.chat):
+		_fail(kind, "disk: rc.chat must be the ticket's chat")
+	if R.check(r, true).is_empty() != goal.hold or R.check(r, false).is_empty():
+		_fail(kind, "disk: untouched PC judged wrongly")
+	# Everything allowed, after asking both questions
+	var c := _disk_copy(t)
+	for a in c.rc.chat.asks:
+		a.heard = true
+	var ids: Array = []
+	for it in c.rc.disks[goal.pc].temp:
+		if not it.mine or (it.id == "downloads" and goal.dl_ok) or (it.id == "recycle" and goal.rb_ok):
+			ids.append(it.id)
+	_disk_do(c, goal.pc, "remove", ids)
+	for o in c.rc.disks[goal.pc].od:
+		_disk_do(c, goal.pc, "free", [o.id])
+	if goal.hold:
+		if not R.check(c.rc, true).is_empty() or R.check(c.rc, false).is_empty():
+			_fail(kind, "disk: a hold after the safe clean-up isn't judged right: %s" % str(R.check(c.rc, true)))
+	else:
+		if not R.check(c.rc, false).is_empty() or R.check(c.rc, true).is_empty():
+			_fail(kind, "disk: the full allowed clean-up doesn't pass: %s" % str(R.check(c.rc, false)))
+	# The case's own fix, alone (downloads after asking)
+	if not goal.hold:
+		c = _disk_copy(t)
+		match goal.case:
+			"temp":
+				var safe: Array = []
+				for it in c.rc.disks[goal.pc].temp:
+					if not it.mine:
+						safe.append(it.id)
+				_disk_do(c, goal.pc, "remove", safe)
+			"onedrive":
+				_disk_do(c, goal.pc, "free", ["lib"])
+			"downloads":
+				c.rc.chat.asks[0].heard = true
+				_disk_do(c, goal.pc, "remove", ["downloads"])
+		if not R.check(c.rc, false).is_empty():
+			_fail(kind, "disk: the %s fix alone doesn't pass: %s" % [goal.case, str(R.check(c.rc, false))])
+	# The user's files without asking, or on someone else's PC: always wrong
+	for id in ["downloads", "recycle"]:
+		c = _disk_copy(t)
+		var all: Array = []
+		for it in c.rc.disks[goal.pc].temp:
+			all.append(it.id)
+		_disk_do(c, goal.pc, "remove", all)
+		for o in c.rc.disks[goal.pc].od:
+			_disk_do(c, goal.pc, "free", [o.id])
+		if R.check(c.rc, false).is_empty() or R.check(c.rc, true).is_empty():
+			_fail(kind, "disk: deleting %s without asking wasn't caught" % id)
+	c = _disk_copy(t)  # deleting first and asking afterwards doesn't count
+	_disk_do(c, goal.pc, "remove", ["downloads"])
+	c.rc.chat.asks[0].heard = true
+	if R.check(c.rc, false).is_empty() or R.check(c.rc, true).is_empty():
+		_fail(kind, "disk: asking after deleting Downloads wasn't caught")
+	for pc in r.pcs:
+		if pc.name != goal.pc:
+			c = _disk_copy(t)
+			_disk_do(c, pc.name, "remove", ["tmp"])
+			if R.check(c.rc, goal.hold).is_empty():
+				_fail(kind, "disk: cleaning another PC wasn't caught")
+			break
+
+
+func _disk_copy(t: Dictionary) -> Dictionary:
+	return {"rc": t.rc.duplicate(true)}
+
+
+## What Remote Control's remove_files() / free_up() do to the data.
+func _disk_do(c: Dictionary, pc: String, what: String, ids: Array) -> void:
+	var d: Dictionary = c.rc.disks[pc]
+	for it in (d.temp if what == "remove" else d.od):
+		if it.id in ids:
+			it.gb = 0.0 if what == "remove" else minf(it.gb, 0.2)
+			if what == "free":
+				it.freed = true
+	var asks: Array = c.rc.chat.asks
+	c.rc.acts.append({"pc": pc, "what": what, "ids": ids,
+		"heard": {"downloads": asks[0].get("heard", false), "recycle": asks[1].get("heard", false)}})

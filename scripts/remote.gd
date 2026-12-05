@@ -7,6 +7,12 @@ extends VBoxContainer
 ##       installs: [{pc, pkg}], goal: {hold, pc, model, arch, hold_why}}
 ## pc = {name, user, arch ("x64" / "ARM64"), cpu, has_device}
 ## pkg = "<model>|<arch>" from the vendor page, or "fixer" (the "driver updater" ad)
+## Disk tickets (Day 28, rc.disk = true): the apps are Storage (Settings › System › Storage, with its
+## Temporary files list) and File Explorer (OneDrive folders with Free up space). rc = {disk, pcs,
+## disks: {pc name: disk}, acts: [{pc, what: "remove"/"free", ids: [String]}], goal: {pc, case, hold,
+## target, dl_ok, rb_ok, hold_why, how}}. disk = {total, sys, apps, temp: [{id, name, gb, mine}],
+## od: [{id, name, path, about, gb, pinned, freed}], local: [{name, path, about, gb}]}: see tickets.gd
+## _make_disk(). Removing an item zeroes its gb, so the drive's free space is always live.
 
 signal changed
 
@@ -14,6 +20,7 @@ const UI := preload("res://scripts/ui.gd")
 const ARCH_LABEL := {"x64": "Windows 11/10, 64-bit (x64)", "ARM64": "Windows 11 on Arm (ARM64)", "x86": "Windows 10, 32-bit (x86)"}
 const SYSTEM_TYPE := {"x64": "64-bit operating system, x64-based processor", "ARM64": "64-bit operating system, ARM-based processor"}
 const DESKTOP := Color("12407a")
+const Tickets := preload("res://scripts/tickets.gd")
 
 var rc: Dictionary = {}
 var connected := ""        # name of the PC we're remoted onto
@@ -22,8 +29,12 @@ var props := false         # Device Manager: the scanner's Properties open
 var last_msg := ""         # result of the last install, shown in the browser
 var touch := false
 var pkg_buttons := {}      # pkg -> its install Button on the vendor page (the demo scrolls to it)
+var ticked := {}           # disk tickets: Storage's Temporary files items ticked for removal
+var temp_head: Control     # disk tickets: the Temporary files list (the demo scrolls to it)
+var od_rows := {}          # disk tickets: OneDrive folder id -> its row in File Explorer (the demo scrolls to it)
 var _enabled := true
 var _title: Label
+var _foot: Label
 var _body: VBoxContainer
 
 
@@ -33,7 +44,7 @@ func _init() -> void:
 	_body = VBoxContainer.new()
 	_body.add_theme_constant_override("separation", 8)
 	add_child(_body)
-	UI.wrap(UI.label(self, "Every install counts, so pick the right package first time. Then close it on the Ticket tab: Done, or install nothing and hold.", 13, UI.MUTED))
+	_foot = UI.wrap(UI.label(self, "", 13, UI.MUTED))
 
 
 func open(r: Dictionary, client: String, enabled := true) -> void:
@@ -42,9 +53,12 @@ func open(r: Dictionary, client: String, enabled := true) -> void:
 		app = "devmgr"
 		props = false
 		last_msg = ""
+		ticked = {}
 	rc = r
 	_enabled = enabled
 	_title.text = "Toolbox  ›  Remote Control  ·  %s" % client
+	_foot.text = ("Removing files can't be undone, so check what's theirs first. Then close it on the Ticket tab: Done, or hold." if rc.has("disk")
+		else "Every install counts, so pick the right package first time. Then close it on the Ticket tab: Done, or install nothing and hold.")
 	_refresh()
 
 
@@ -57,9 +71,10 @@ func set_enabled(on: bool) -> void:
 func connect_to(pc: String) -> void:
 	if _enabled:
 		connected = pc
-		app = "devmgr"
+		app = "storage" if rc.has("disk") else "devmgr"
 		props = false
 		last_msg = ""
+		ticked = {}
 		_refresh()
 
 
@@ -97,6 +112,54 @@ func install(pkg: String) -> void:
 	changed.emit()
 
 
+## Disk tickets: tick or untick an item in Storage's Temporary files list.
+func tick(id: String, on := true) -> void:
+	ticked[id] = on
+	_refresh()
+
+
+## Disk tickets: remove the ticked temporary items from the connected PC. Can't be undone.
+func remove_files() -> void:
+	if not _enabled or connected == "":
+		return
+	var ids: Array = []
+	for it in _disk().temp:
+		if ticked.get(it.id, false) and it.gb > 0.0:
+			ids.append(it.id)
+			it.gb = 0.0
+	ticked = {}
+	if ids.is_empty():
+		return
+	rc.acts.append({"pc": connected, "what": "remove", "ids": ids, "heard": _heard()})
+	_refresh()
+	changed.emit()
+
+
+## Disk tickets: File Explorer's Free up space on a OneDrive folder: its files become online-only.
+func free_up(id: String) -> void:
+	if not _enabled or connected == "":
+		return
+	for o in _disk().od:
+		if o.id == id and not o.freed:
+			o.gb = minf(o.gb, Tickets.ONLINE_GB)
+			o.freed = true
+			o.pinned = false
+			rc.acts.append({"pc": connected, "what": "free", "ids": [id]})
+	_refresh()
+	changed.emit()
+
+
+## Disk tickets: which of "can I clear Downloads / the Recycle Bin?" the caller has answered so far
+## (rc.chat is the ticket's Messages chat), kept on each removal so asking afterwards doesn't count.
+func _heard() -> Dictionary:
+	var asks: Array = rc.get("chat", {}).get("asks", [])
+	return {"downloads": asks.size() > 1 and asks[0].get("heard", false), "recycle": asks.size() > 1 and asks[1].get("heard", false)}
+
+
+func _disk() -> Dictionary:
+	return rc.disks.get(connected, {})
+
+
 ## Is the scanner on this PC working (the right driver for its model and processor installed)?
 func working(pc_name: String) -> bool:
 	var pc := _pc(pc_name)
@@ -105,6 +168,8 @@ func working(pc_name: String) -> bool:
 
 ## What's wrong, given the player finished ("Done") or held off. Empty = right.
 static func check(r: Dictionary, held: bool) -> Array:
+	if r.has("disk"):
+		return check_disk(r, held)
 	var goal: Dictionary = r.goal
 	var out: Array = []
 	var did_right := false
@@ -138,6 +203,42 @@ static func check(r: Dictionary, held: bool) -> Array:
 		return out
 	if not did_right:
 		out.push_front("The scanner still has no working driver")
+	return out
+
+
+static func check_disk(r: Dictionary, held: bool) -> Array:
+	var goal: Dictionary = r.goal
+	var out: Array = []
+	var user := ""
+	for pc in r.pcs:
+		if pc.name == goal.pc:
+			user = pc.user
+	var first := user.get_slice(" ", 0)
+	var wrong_pcs: Array = []
+	for a in r.acts:
+		if a.pc != goal.pc:
+			if not a.pc in wrong_pcs:
+				wrong_pcs.append(a.pc)
+				out.append("Cleaned up %s, but %s is on %s" % [a.pc, user, goal.pc])
+			continue
+		for id in a.ids:
+			if id != "downloads" and id != "recycle":
+				continue
+			var what: String = "everything in %s's Downloads folder" % first if id == "downloads" else "%s's Recycle Bin" % first
+			var ok: bool = goal.dl_ok if id == "downloads" else goal.rb_ok
+			if not a.get("heard", {}).get(id, false):  # what they'd said when the files went, not later
+				out.append("Deleted %s without asking. Those are their own files: ask on the Messages tab first" % what)
+			elif not ok:
+				out.append("Deleted %s after %s asked you not to" % [what, first])
+	var free: float = Tickets.disk_free(r.disks[goal.pc])
+	if goal.hold:
+		if not held and free < goal.target:
+			out.push_front("Nothing to mark done: %s" % goal.hold_why)
+		return out
+	if held:
+		out.push_front("Held it, but %s" % goal.how)
+	elif free < goal.target:
+		out.push_front("C: still only has %.1f GB free: the client's standard is at least %d GB" % [free, int(goal.target)])
 	return out
 
 
@@ -196,9 +297,14 @@ func _refresh() -> void:
 	var wv := VBoxContainer.new()
 	wv.add_theme_constant_override("separation", 6)
 	win.add_child(wv)
-	var titles := {"devmgr": "Device Manager", "settings": "Settings  ›  System  ›  About", "browser": "Browser  ·  %s" % rc.site}
+	var titles := {"devmgr": "Device Manager", "settings": "Settings  ›  System  ›  About", "browser": "Browser  ·  %s" % rc.get("site", ""),
+		"storage": "Settings  ›  System  ›  Storage  ›  Temporary files", "explorer": "File Explorer  ·  Local Disk (C:)"}
 	UI.label(wv, titles[app], 14, UI.TEXT)
 	match app:
+		"storage":
+			_storage(wv)
+		"explorer":
+			_explorer(wv)
 		"devmgr":
 			_devmgr(wv, pc)
 		"settings":
@@ -217,10 +323,83 @@ func _refresh() -> void:
 	bar.add_theme_constant_override("h_separation", 6)
 	bar.add_theme_constant_override("v_separation", 6)
 	sv.add_child(bar)
-	for a in [["devmgr", "Device Manager"], ["settings", "Settings"], ["browser", "Browser"]]:
+	var apps: Array = [["storage", "Storage"], ["explorer", "File Explorer"]] if rc.has("disk") else [["devmgr", "Device Manager"], ["settings", "Settings"], ["browser", "Browser"]]
+	for a in apps:
 		var b := _button(bar, a[1], open_app.bind(a[0]), true)
 		if a[0] == app:
 			b.add_theme_stylebox_override("normal", UI.box(UI.ROW_SEL, 6, 8, UI.ACCENT))
+
+
+## Disk tickets: Storage: how full C: is, what's using it, and Windows' Temporary files list.
+func _storage(parent: Control) -> void:
+	var d := _disk()
+	var free: float = Tickets.disk_free(d)
+	var low: bool = free < rc.goal.target
+	var temp := 0.0
+	for it in d.temp:
+		if not it.mine:
+			temp += it.gb
+	var od := 0.0
+	for o in d.od:
+		od += o.gb
+	var lines: Array = ["Local Disk (C:)   %.1f GB used of %.0f GB   ·   %.1f GB free" % [d.total - free, d.total, free], ""]
+	var rows: Array = [["System & reserved", d.sys], ["Installed apps", d.apps], ["Temporary files (Windows)", temp], ["OneDrive", od]]
+	for it in d.temp:
+		if it.mine:
+			rows.append([it.name, it.gb])
+	for f in d.local:
+		rows.append(["Videos", f.gb])
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return a[1] > b[1])
+	for row in rows:
+		lines.append("  %-20s %6.1f GB" % [row[0], row[1]])
+	var l := _mono(parent, "\n".join(lines))
+	if low:
+		UI.wrap(UI.label(parent, "C: is almost full. Windows may slow down, and apps can't save.", 13, Color("ffd27a")))
+	var head := UI.label(parent, "Temporary files: tick what to remove", 14, UI.ACCENT)
+	temp_head = head
+	var sel := 0.0
+	for it in d.temp:
+		var on: bool = ticked.get(it.id, false)
+		if on:
+			sel += it.gb
+		var t := "[%s]  %s   %.1f GB" % ["x" if on else " ", it.name, it.gb]
+		if it.id == "downloads":
+			t += "\n      Warning: these are the files in your personal Downloads folder."
+		elif it.id == "recycle":
+			t += "\n      Files you deleted. Once emptied, they can't be got back."
+		var b := _button(parent, t, tick.bind(it.id, not on), _enabled and it.gb > 0.0)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_button(parent, "Remove files  (%.1f GB selected)" % sel, remove_files, _enabled and sel > 0.0)
+	l.add_theme_color_override("font_color", Color("ffb3b3") if low else Color("b8f5c8"))
+
+
+## Disk tickets: File Explorer: the big folders on C:, with Free up space on OneDrive folders.
+func _explorer(parent: Control) -> void:
+	var d := _disk()
+	od_rows.clear()
+	UI.wrap(UI.label(parent, "Folders using the most space (size on disk)", 13, UI.MUTED))
+	for o in d.od:
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 4)
+		parent.add_child(box)
+		od_rows[o.id] = box
+		var status: String = "Always keep on this device" if o.pinned else ("Available when online (online-only)" if o.freed else "Mixed: some files available on this device")
+		_mono(box, "%s\n  %s\n  %.1f GB on this PC  ·  %s" % [o.path, o.about, o.gb, status])
+		_button(box, "Free up space (keep the files in the cloud only)", free_up.bind(o.id), _enabled and not o.freed)
+	var dl: Dictionary = {}
+	var rb: Dictionary = {}
+	for it in d.temp:
+		if it.id == "downloads":
+			dl = it
+		elif it.id == "recycle":
+			rb = it
+	var sam: String = d.od[0].path.get_slice("\\", 2)
+	var lines: Array = ["C:\\Users\\%s\\Downloads\n  their own downloaded files\n  %.1f GB" % [sam, dl.get("gb", 0.0)]]
+	for f in d.local:
+		lines.append("%s\n  %s\n  %.1f GB" % [f.path, f.about, f.gb])
+	lines.append("Recycle Bin\n  files they deleted\n  %.1f GB" % rb.get("gb", 0.0))
+	_mono(parent, "\n\n".join(lines))
+	UI.wrap(UI.label(parent, "Downloads and the Recycle Bin are emptied from Storage's Temporary files list.", 13, UI.MUTED))
 
 
 func _devmgr(parent: Control, pc: Dictionary) -> void:

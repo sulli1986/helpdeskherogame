@@ -13,7 +13,7 @@ extends RefCounted
 ## New ticket types: add a _make_<kind>() and list it in KINDS. Keep answers technically right;
 ## the players are often real IT people.
 
-const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver"]
+const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk"]
 
 const CLIENTS := [
 	["Greenfield Wines", "greenfieldwines.com"],
@@ -727,6 +727,7 @@ static func wiki_page(client: String) -> Dictionary:
 			"Access to a share: only that data's owner or their deputy (below) can approve it, in writing in the PSA. Nobody else can: not a line manager, a team leader, or another department's owner. Grant the least access that does the job.",
 			"Identity checks before you act on a caller's request (unlock or reset their password, change their MFA, read out a BitLocker key): call back on the mobile on file in Accounts, never on a number the caller gives you. Containing a compromised account (reset the password, revoke sessions, remove the attacker's methods) doesn't wait for a callback: do it straight away.",
 			"Leavers: only the Managing Director or the HR Manager can ask us to close a staff account, in the PSA. Do it once their last day is over (straight away if they're being let go): block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give whoever the requester names Full Access, then remove the licence. Never delete the account: the shared mailbox lives on it.",
+			"Low disk space: get C: to at least 20 GB free. Windows' own temporary files are safe to remove, and so is OneDrive's Free up space (the files stay in the cloud). Downloads and the Recycle Bin are the user's own files: ask them first. Never delete someone's work to hit the number: if that isn't enough, hold and raise a bigger drive with the client.",
 			"Supplier bank details: never change them because of an email. The client's accounts team confirms by phoning the supplier on the number already in their accounting system.",
 		],
 	}
@@ -1819,6 +1820,251 @@ func _make_driver(c: Dictionary) -> Dictionary:
 				m.pid, m.model, ", whatever the caller calls it" if said != m.model else "",
 				"ARM-based processor" if arch == "ARM64" else "x64-based processor", "ARM64" if arch == "ARM64" else "x64"]),
 	}
+
+
+# ---------------------------------------------------------------- disk (Remote Control)
+## Done in Toolbox > Remote Control on the caller's PC: C: is nearly full. Storage shows what's using
+## it; File Explorer shows the folders. Free at least DISK_TARGET GB (the client's standard, Client
+## Wiki) without deleting anything that's the user's own: Windows' temporary files are safe, OneDrive's
+## "Free up space" is safe (the files stay in the cloud), but Downloads and the Recycle Bin are theirs,
+## so ask first (Messages). If even that can't free enough, the space is their work: hold.
+const DISK_TOTAL := 237.0   # a "256 GB" SSD as Windows shows it
+const DISK_TARGET := 20.0
+const DISK_CASES := ["temp", "onedrive", "downloads", "hold"]
+
+
+func _make_disk(c: Dictionary) -> Dictionary:
+	var prefix: String = c.domain.substr(0, 3).to_upper()
+	var case: String = demo.get("disk_case", _pick(DISK_CASES))
+	var people: Array = [c.user, "%s %s" % [c.first, _pick(LAST.filter(func(l: String) -> bool: return l != c.last))]]
+	while people.size() < 4:
+		var n := "%s %s" % [_pick(FIRST), _pick(LAST)]
+		if not n in people and not n.begins_with(c.first + " "):
+			people.append(n)
+	var nums: Array = range(1, 30)
+	var pcs: Array = []
+	var disks := {}
+	var goal := {}
+	for i in people.size():
+		var pname := "%s-PC%02d" % [prefix, nums.pop_at(rng.randi() % nums.size())]
+		var who: String = people[i]
+		var sam: String = (who.get_slice(" ", 0).substr(0, 1) + who.get_slice(" ", 1)).to_lower()
+		pcs.append({"name": pname, "user": who, "arch": "x64", "cpu": "", "has_device": false})
+		if i == 0:
+			var d := {}
+			var guard := 0
+			while guard < 500:  # roll sizes until they tell this case's story
+				guard += 1
+				d = _disk_for(c, sam, case)
+				if _disk_fits(d, case):
+					break
+			if not _disk_fits(d, case):
+				push_error("disk ticket: no sizes fit the %s case" % case)
+			disks[pname] = d
+			goal = {"pc": pname, "case": case, "hold": case == "hold", "target": DISK_TARGET,
+				"dl_ok": d.dl_ok, "rb_ok": d.rb_ok}
+		else:
+			disks[pname] = _disk_for({"client": c.client, "first": who.get_slice(" ", 0)}, sam, "fine")
+	var target: String = pcs[0].name
+	_shuffle(pcs)
+	var d: Dictionary = disks[target]
+	var temp_gb := 0.0
+	var big_temp: Array = []
+	for it in d.temp:
+		if not it.mine:
+			temp_gb += it.gb
+			if it.gb >= 3.0:
+				big_temp.append(it.name)
+	var lib: Dictionary = d.od[1] if d.od.size() > 1 else {}
+	var dl: Dictionary = _disk_item(d, "downloads")
+	var rb: Dictionary = _disk_item(d, "recycle")
+	var footage: Dictionary = d.local[0] if not d.local.is_empty() else {}
+	var free0: float = disk_free(d)
+	goal.hold_why = "even after every safe clean-up, C: would have under %d GB free. The rest is %s's own work: the %.0f GB of footage they're editing, and their Downloads (they want to keep them)" % [
+		int(DISK_TARGET), c.first, footage.get("gb", 0.0)]
+	goal.how = {
+		"temp": "Windows' own temporary files alone would have got C: past %d GB free" % int(DISK_TARGET),
+		"onedrive": "Free up space on the %s library would have got C: past %d GB free, and the files stay in SharePoint" % [lib.get("name", ""), int(DISK_TARGET)],
+		"downloads": "%s's Downloads held %.1f GB, and they're happy for it to go (ask them on the Messages tab)" % [c.first, dl.gb],
+		"hold": "",
+	}[case]
+	var chat := {
+		"with": c.user,
+		"about": "Chat with %s, whose PC (%s) is out of disk space." % [c.user, target],
+		"log": [{"me": false, "text": "Hi! It's slowed right down and keeps saying it's low on disk space. Feel free to jump on."}],
+		"asks": [
+			{"q": "Is it OK if I clear out your Downloads folder?", "need": false,
+				"a": "Yes, go for it. It's just installers and copies of attachments, nothing I need." if d.dl_ok
+					else "Please don't! I keep the clips I'm still working on in there."},
+			{"q": "Can I empty your Recycle Bin?", "need": false,
+				"a": "Sure, anything in there can go." if d.rb_ok
+					else "Not yet, sorry: I binned a folder this morning and I'm not sure I meant to."},
+			{"q": "Did anything change just before it filled up?", "need": false, "a": {
+				"temp": "The accounts export crashed on me over and over yesterday. I must have run it twenty times.",
+				"onedrive": "Yesterday I synced the %s library from SharePoint so I could work on it, and ticked the box to keep it all on my PC." % lib.get("name", ""),
+				"downloads": "Not really. I download everything and never tidy up, sorry!",
+				"hold": "I've been editing the site walk-through videos for the website. The footage is enormous.",
+			}[case]},
+		],
+	}
+	var hint2: String = {
+		"temp": "Storage shows Windows' temporary files at %.1f GB: an app that kept crashing left its temp files behind. Windows' own temporary files are safe to remove." % temp_gb,
+		"onedrive": "File Explorer shows the %s library set to Always keep on this device: %.1f GB of SharePoint files copied onto the PC." % [lib.get("name", ""), lib.get("gb", 0.0)],
+		"downloads": "Windows' own temporary files won't free %d GB. Downloads holds %.1f GB, but that folder is %s's: ask on the Messages tab before removing it." % [int(DISK_TARGET), dl.gb, c.first],
+		"hold": "Even every safe clean-up leaves C: under %d GB free. The big folder is %s's work: the footage they're editing. And ask before you touch Downloads." % [int(DISK_TARGET), c.first],
+	}[case]
+	var hint3: String = {
+		"temp": "In Storage, tick the Windows items (%s), never Downloads or the Recycle Bin without asking, press Remove files, then Done." % ", ".join(big_temp if not big_temp.is_empty() else ["Temporary files"]),
+		"onedrive": "In File Explorer, press Free up space on the %s library (the files stay in SharePoint and download when opened). Then Done." % lib.get("name", ""),
+		"downloads": "%s said yes to clearing Downloads: tick Downloads in Storage (plus the Windows items if you like), press Remove files, then Done." % c.first,
+		"hold": "Free what's safe if you like, but don't delete %s's footage or Downloads. Press Hold: the client needs a bigger drive." % c.first,
+	}[case]
+	var explain: String = {
+		"temp": "C: had %.1f GB free. Temporary files held %.1f GB: an app that crashed again and again left its temp files behind. Windows' temporary files (and Windows Update's leftovers) are safe to remove, and that alone gets C: past %d GB free. Downloads and the Recycle Bin are the user's own files: only with their say-so." % [free0, temp_gb, int(DISK_TARGET)],
+		"onedrive": "C: had %.1f GB free. The %s library was synced with Always keep on this device, so %.1f GB of SharePoint files sat on the PC. Free up space makes them online-only: they stay in SharePoint, still show in File Explorer, and download again when opened. Nothing is deleted." % [free0, lib.get("name", ""), lib.get("gb", 0.0)],
+		"downloads": "C: had %.1f GB free, and Windows' temporary files can't free %d GB on their own. Downloads held %.1f GB, and %s said it can all go, so clearing it is fine. Without asking, it would have been deleting someone's files to hit a number." % [free0, int(DISK_TARGET), dl.gb, c.first],
+		"hold": "C: had %.1f GB free. Windows' temporary files, OneDrive's Free up space and whatever %s agreed to can't get it to %d GB: %.0f GB is footage they're editing, and they said no to Downloads. Don't delete someone's work to hit a number: hold and raise it with the client (a bigger SSD, or moving finished footage to SharePoint)." % [free0, c.first, int(DISK_TARGET), footage.get("gb", 0.0)],
+	}[case]
+	var rc := {"disk": true, "pcs": pcs, "disks": disks, "acts": [], "goal": goal, "chat": chat}  # the same chat as the ticket's
+	return {
+		"priority": 3,
+		"subject": "PC keeps saying it's out of space",
+		"body": "%s: \"My PC keeps telling me it's low on disk space, and now everything's crawling. Can you sort it out?\"" % c.user,
+		"info_title": "Call notes",
+		"info": "Caller:    %s, signed in on their PC now\nSymptom:   \"Low disk space\" warnings, PC very slow\nStandard:  at least %d GB free on C: (Client Wiki)\nAccess:    they're happy for us to remote on" % [c.user, int(DISK_TARGET)],
+		"rc": rc,
+		"chat": chat,
+		"wiki": true,
+		"hints": [
+			"On Remote Control, connect to %s's own PC (not the other %s's) and open Storage: how full is C:, and what's using it? File Explorer shows the folders. The Client Wiki's Low disk space procedure says what's safe to clear." % [c.user, c.first],
+			hint2, hint3,
+		],
+		"question": "On the Remote Control tab (T): free up space on C:, or hold",
+		"options": [
+			"Done: C: has at least %d GB free, and nothing of theirs was deleted without asking" % int(DISK_TARGET),
+			"Hold: the space is their own work. Raise a bigger drive with the client",
+		],
+		"answer": 1 if case == "hold" else 0,
+		"explain": explain,
+	}
+
+
+func _r1(x: float) -> float:
+	return roundf(x * 10.0) / 10.0
+
+
+## One PC's C: drive: base use, Windows' temporary files (plus Downloads and the Recycle Bin, which
+## Storage lists alongside them but are the user's own), OneDrive folders and local folders.
+func _disk_for(c: Dictionary, sam: String, case: String) -> Dictionary:
+	var od_name: String = "OneDrive - %s" % c.client
+	var temp: Array = [
+		{"id": "wu", "name": "Windows Update Cleanup", "gb": _r1(rng.randf_range(0.4, 2.5)), "mine": false},
+		{"id": "do", "name": "Delivery Optimization Files", "gb": _r1(rng.randf_range(0.1, 1.5)), "mine": false},
+		{"id": "tmp", "name": "Temporary files", "gb": _r1(rng.randf_range(0.3, 2.0)), "mine": false},
+		{"id": "thumb", "name": "Thumbnails", "gb": _r1(rng.randf_range(0.1, 0.6)), "mine": false},
+		{"id": "def", "name": "Microsoft Defender Antivirus", "gb": _r1(rng.randf_range(0.1, 0.3)), "mine": false},
+		{"id": "dx", "name": "DirectX Shader Cache", "gb": _r1(rng.randf_range(0.1, 0.5)), "mine": false},
+		{"id": "recycle", "name": "Recycle Bin", "gb": _r1(rng.randf_range(0.2, 2.5)), "mine": true},
+		{"id": "downloads", "name": "Downloads", "gb": _r1(rng.randf_range(1.0, 6.0)), "mine": true},
+	]
+	var od: Array = [{"id": "od", "name": od_name, "path": "C:\\Users\\%s\\%s" % [sam, od_name],
+		"about": "Desktop, Documents and Pictures (backed up)", "gb": _r1(rng.randf_range(3.0, 9.0)), "pinned": false, "freed": false}]
+	var local: Array = []
+	var dl_ok := rng.randf() < 0.5
+	var rb_ok := rng.randf() < 0.5
+	var total: float = _pick([118.0, 237.0])  # a "128 GB" or a "256 GB" SSD, as Windows shows them
+	var free: float = rng.randf_range(0.4, 2.8) if case != "fine" else total * rng.randf_range(0.25, 0.55)
+	var d := {"total": total, "sys": _r1(rng.randf_range(20.0, 28.0)), "apps": 0.0,
+		"temp": temp, "od": od, "local": local, "dl_ok": dl_ok, "rb_ok": rb_ok}
+	# The case's culprit takes whatever space is left, so the drive adds up.
+	var story: Dictionary = {}
+	match case:
+		"temp":
+			temp[0].gb = _r1(rng.randf_range(3.0, 6.0))
+			story = temp[2]
+		"onedrive":
+			var lib: String = _pick(["Projects - Archive", "Marketing - Photo Library", "Finance - Records"])
+			od.append({"id": "lib", "name": lib, "path": "C:\\Users\\%s\\%s\\%s" % [sam, c.client, lib],
+				"about": "SharePoint library, synced yesterday", "gb": 0.0, "pinned": true, "freed": false})
+			story = od[1]
+		"downloads":
+			d.dl_ok = true
+			story = temp[7]
+		"hold":
+			d.dl_ok = false
+			temp[7].gb = _r1(rng.randf_range(6.0, 14.0))
+			od[0].gb = _r1(rng.randf_range(1.5, 4.0))
+			local.append({"name": "Site footage (editing)", "path": "C:\\Users\\%s\\Videos\\Site footage" % sam,
+				"about": "%s's raw video for the website: not in OneDrive" % c.first, "gb": 0.0})
+			story = local[0]
+	if not story.is_empty():  # the culprit's size, picked so either drive size can tell any story
+		var rng_gb: Array = {"temp": [12.0, 36.0], "downloads": [20.0, 90.0], "onedrive": [30.0, 140.0], "hold": [40.0, 160.0]}[case]
+		story.gb = _r1(rng.randf_range(rng_gb[0], minf(rng_gb[1], total - free - d.sys - 25.0 - _disk_used_rest(d))))
+	d.apps = _r1(total - free - d.sys - _disk_used_rest(d))  # installed apps take the rest, so the drive adds up
+	return d
+
+
+static func _disk_used_rest(d: Dictionary) -> float:
+	var n := 0.0
+	for it in d.temp:
+		n += it.gb
+	for f in d.od:
+		n += f.gb
+	for f in d.local:
+		n += f.gb
+	return n
+
+
+## Free space on this drive now.
+static func disk_free(d: Dictionary) -> float:
+	return d.total - d.sys - d.apps - _disk_used_rest(d)
+
+
+## The most it could have free without deleting anything the user didn't agree to: every Windows
+## temporary item, every OneDrive folder made online-only (ONLINE_GB left each), Downloads and the
+## Recycle Bin only if they said yes.
+const ONLINE_GB := 0.2
+static func disk_max_free(d: Dictionary) -> float:
+	var f: float = disk_free(d)
+	for it in d.temp:
+		if not it.mine or (it.id == "downloads" and d.dl_ok) or (it.id == "recycle" and d.rb_ok):
+			f += it.gb
+	for o in d.od:
+		f += maxf(0.0, o.gb - ONLINE_GB)
+	return f
+
+
+static func _disk_item(d: Dictionary, id: String) -> Dictionary:
+	for it in d.temp:
+		if it.id == id:
+			return it
+	return {}
+
+
+## Do these sizes tell this case's story? Apps sensible, and the fix the case is about is the one
+## that matters (without it the target can't be reached; in a hold, nothing allowed reaches it).
+func _disk_fits(d: Dictionary, case: String) -> bool:
+	var story_gb: float = {"temp": _disk_item(d, "tmp").get("gb", 0.0), "downloads": _disk_item(d, "downloads").get("gb", 0.0),
+		"onedrive": d.od[-1].gb, "hold": d.local[0].gb if not d.local.is_empty() else 0.0}.get(case, 99.0)
+	var lo: float = {"temp": 12.0, "downloads": 20.0, "onedrive": 30.0, "hold": 40.0}.get(case, 0.0)
+	var hi: float = {"temp": 36.0, "downloads": 90.0, "onedrive": 140.0, "hold": 160.0}.get(case, 999.0)
+	if story_gb < lo or story_gb > hi or d.apps < 25.0 or d.apps > 175.0:
+		return false
+	var mx: float = disk_max_free(d)
+	match case:
+		"hold":
+			return mx < DISK_TARGET - 2.0
+		"temp":
+			var safe := disk_free(d)
+			for it in d.temp:
+				if not it.mine:
+					safe += it.gb
+			return safe >= DISK_TARGET + 2.0
+		"onedrive":
+			return mx - (d.od[1].gb - ONLINE_GB) < DISK_TARGET - 2.0 and mx >= DISK_TARGET + 2.0
+		"downloads":
+			return mx - _disk_item(d, "downloads").gb < DISK_TARGET - 2.0 and mx >= DISK_TARGET + 2.0
+	return true
 
 
 # ---------------------------------------------------------------- laptop (Imaging Bench)

@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 28 — 2026-12-06
+- Out of disk space: a new Remote Control ticket. A caller's PC is nearly full and crawling: get C: back to at least 20 GB free without deleting anything of theirs they haven't said yes to
+- Open Storage to see what's using the space and tick what to remove: Windows' own temporary files are safe. File Explorer shows the big folders, and Free up space turns a synced SharePoint library into online-only files that stay in the cloud
+- Downloads and the Recycle Bin belong to the caller: ask on the Messages tab before you clear them (asking afterwards doesn't count). If the space is their own work and nothing safe frees enough, hold it and raise a bigger drive with the client
+
 ## Day 27 — 2026-12-05
 - Earn achievements: fifteen goals that last your whole career, from your first fix and your first urgent P1 ticket to closing every kind of ticket at least once
 - A banner pops up the moment you earn one, and your shift report lists the new ones. Some take a whole shift: ten tickets right, no wrong calls or SLA breaches, $3,000 earned, or making it to 5pm with your reputation under 25

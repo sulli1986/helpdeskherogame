@@ -57,7 +57,6 @@ func start(m: Node) -> void:
 	_timeline = [
 		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
 		[0.0, _start_shift],
-		[ACH_LIST_AT, main.show_achievements],  # Day 27: the full list, with the three just earned
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
@@ -65,11 +64,11 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 27: a director locked out (P1, verified): unlock them fast and three achievements pop:
-	# Firefighter (a P1), Quick draw (most of the SLA left) and Century (the 100th ticket).
+	# Day 28: a PC out of disk space. Storage shows it nearly full, the caller says Downloads can go
+	# (Messages), so tick it with Windows' own temporary files, remove them, and close it as Done.
 	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the one ticket
-	desk.gen_demo = {"lockout_genuine": true, "lockout_exec": true}
-	desk.first_kind = "lockout"
+	desk.gen_demo = {"disk_case": "downloads"}
+	desk.first_kind = "disk"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
 	desk.elapsed = 150.0  # late morning
@@ -270,6 +269,9 @@ func _plan_leaver(t: Dictionary) -> void:
 ## Day 10: Remote Control: connect to the caller's PC, read the hardware ID and the processor,
 ## install the matching driver from the vendor page, see it working, then close it as Done.
 func _plan_remote(t: Dictionary) -> void:
+	if t.rc.has("disk"):
+		_plan_disk(t)
+		return
 	var rem: Node = desk._remote
 	var goal: Dictionary = t.rc.goal
 	_plan = [
@@ -288,6 +290,29 @@ func _plan_remote(t: Dictionary) -> void:
 		_plan.append([rem.open_app.bind("devmgr"), 0.1])
 		_plan.append([_scroll_to_end, 1.6])
 	_plan.append([desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + 1.0])
+
+
+## Day 28: a full disk: connect, read Storage, ask whether Downloads can go, then remove it with
+## Windows' own temporary files (never the Recycle Bin unasked) and close it as Done.
+func _plan_disk(t: Dictionary) -> void:
+	var rem: Node = desk._remote
+	var msgs: Node = desk._msgs
+	var goal: Dictionary = t.rc.goal
+	_plan = [
+		[desk.show_tab.bind("remote"), 1.0],
+		[rem.connect_to.bind(goal.pc), 3.2],                 # C: nearly full, Temporary files below
+		[desk.show_tab.bind("msgs"), 0.6],
+		[msgs.ask.bind(0), _messages_wait() - 0.6],          # "Is it OK if I clear out your Downloads folder?"
+		[desk.show_tab.bind("remote"), 0.2],
+		[func() -> void: _scroll_to(rem.temp_head if rem.temp_head else rem), 0.9],
+	]
+	for id in (["downloads", "tmp", "wu"] if goal.case == "downloads" else ["tmp", "wu", "do"]):
+		_plan.append([rem.tick.bind(id), 0.6])
+	_plan.append_array([
+		[rem.remove_files, 0.2],
+		[func() -> void: _scroll_to(rem), 2.8],              # plenty free now
+		[desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + 4.0],
+	])
 
 
 ## Day 20: Imaging Bench: read the wiki's laptop standard, pick the laptop that's fit to go out, run
