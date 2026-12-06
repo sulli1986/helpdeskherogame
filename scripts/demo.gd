@@ -57,6 +57,18 @@ func start(m: Node) -> void:
 	_timeline = [
 		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
 		[0.0, _start_shift],
+		[0.3, _ring.bind("lockout")],
+		[3.4, desk.answer_call],
+		[5.6, func() -> void:
+			desk.ring_scale = 2.6  # rings out in about 4.6s
+			_ring("network")],
+		[10.6, func() -> void: desk.open_ticket(desk.queue[-1])],
+		[13.0, desk.show_tab.bind("msgs")],
+		[13.8, func() -> void: desk._msgs.ask(0)],
+		[16.8, desk.show_tab.bind("ticket")],
+		[17.6, func() -> void:
+			_auto = true
+			_step_t = 0.4],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
@@ -64,19 +76,25 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 28: a PC out of disk space. Storage shows it nearly full, the caller says Downloads can go
-	# (Messages), so tick it with Windows' own temporary files, remove them, and close it as Done.
-	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the one ticket
-	desk.gen_demo = {"disk_case": "downloads"}
-	desk.first_kind = "disk"
+	# Day 29: the phone. A call rings over the open ticket and is answered; a second rings out to
+	# voicemail, gets rung back on Messages, and then the autopilot works it in the command prompt.
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the calls
+	desk.calls_on = false    # only the calls rung below
+	desk.first_kind = "printer"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
 	desk.elapsed = 150.0  # late morning
 	desk.solved = 3
 	desk.correct = 3
 	desk.cash = 760
-	_auto = true
-	_step_t = 2.4  # the hook line plays over the first ticket
+
+
+## Day 29: the phone rings with a new ticket of this kind.
+func _ring(kind: String) -> void:
+	var t: Dictionary = desk.gen.make(kind)
+	t.id = desk._next_id
+	desk._next_id += 1
+	desk.ring(t)
 
 
 ## Day 21: leave the shift report for the title screen, with the new rank and what's next.

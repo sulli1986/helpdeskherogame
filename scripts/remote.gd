@@ -152,8 +152,11 @@ func free_up(id: String) -> void:
 ## Disk tickets: which of "can I clear Downloads / the Recycle Bin?" the caller has answered so far
 ## (rc.chat is the ticket's Messages chat), kept on each removal so asking afterwards doesn't count.
 func _heard() -> Dictionary:
-	var asks: Array = rc.get("chat", {}).get("asks", [])
-	return {"downloads": asks.size() > 1 and asks[0].get("heard", false), "recycle": asks.size() > 1 and asks[1].get("heard", false)}
+	var out := {"downloads": false, "recycle": false}
+	for a in rc.get("chat", {}).get("asks", []):  # by id: a missed call puts a "call back" question first (Day 29)
+		if out.has(a.get("id", "")):
+			out[a.id] = a.get("heard", false)
+	return out
 
 
 func _disk() -> Dictionary:

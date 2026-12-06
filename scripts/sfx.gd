@@ -1,7 +1,7 @@
 extends Node
 ## Procedural sound effects: short blips synthesised into AudioStreamWAV buffers at startup
 ## (no audio files). WAV streams play as Web Audio samples in the single-threaded web build.
-## play("new" | "right" | "promo" | "wrong" | "warn" | "type"). M or the Sound button in the desk's top bar toggles mute (saved locally).
+## play("new" | "right" | "promo" | "wrong" | "warn" | "type" | "ring"). M or the Sound button in the desk's top bar toggles mute (saved locally).
 
 const RATE := 22050
 const CFG := "user://settings.cfg"
@@ -22,6 +22,13 @@ func _ready() -> void:
 	_streams["warn"] = _make([[988.0, 0.06, "square", 0.18], [0.0, 0.05, "sine", 0.0], [988.0, 0.06, "square", 0.18]])
 	_streams["promo"] = _make([[523.3, 0.09, "sine", 0.5], [659.3, 0.09, "sine", 0.5], [784.0, 0.09, "sine", 0.5], [1046.5, 0.32, "sine", 0.55]])
 	_streams["type"] = _make([[1400.0, 0.025, "square", 0.07]])
+	# Day 29: a desk phone's warble, two short bursts (desk.gd repeats it while a call rings)
+	var ring: Array = []
+	for burst in 2:
+		for i in 8:
+			ring.append([1046.5 if i % 2 == 0 else 1318.5, 0.035, "sine", 0.32])
+		ring.append([0.0, 0.12, "sine", 0.0])
+	_streams["ring"] = _make(ring)
 	for i in 4:  # a few voices so overlapping blips don't cut each other off
 		var p := AudioStreamPlayer.new()
 		add_child(p)

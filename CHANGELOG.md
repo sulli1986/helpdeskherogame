@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 29 — 2026-12-07
+- The phones are ringing: some problems now arrive as calls. Answer before it rings out (the Answer button, or P) and it's logged straight into your queue
+- Miss it and it goes to voicemail: a few vague words, a little reputation lost, and the time it rang already gone from the SLA. Ring them back on the Messages tab to hear what's wrong: you can't close it until you have
+- Your shift report counts the calls you answered, and there's a new achievement, On the phones: answer every call in a shift with at least five of them
+
 ## Day 28 — 2026-12-06
 - Out of disk space: a new Remote Control ticket. A caller's PC is nearly full and crawling: get C: back to at least 20 GB free without deleting anything of theirs they haven't said yes to
 - Open Storage to see what's using the space and tick what to remove: Windows' own temporary files are safe. File Explorer shows the big folders, and Free up space turns a synced SharePoint library into online-only files that stay in the cloud

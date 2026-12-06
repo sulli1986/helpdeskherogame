@@ -58,7 +58,7 @@ func ask(i: int) -> void:
 	c.log.append({"me": false, "text": a.a})
 	if is_same(c, chat) and is_inside_tree():
 		_refresh()
-		changed.emit()
+	changed.emit()  # always: desk.gd restores a voicemail once its callback is heard, even if another chat is open now
 
 
 ## Problems with how the conversation went: questions the outcome depended on that were never
@@ -98,6 +98,10 @@ func _refresh() -> void:
 	_typing.text = "%s is typing..." % chat.with.get_slice(" ", 0) if chat.get("typing", false) else ""
 	_typing.visible = chat.get("typing", false)
 	var left := 0
+	var reached := true  # Day 29: a voicemail's caller has to be rung back before anything else is asked
+	for a in chat.asks:
+		if a.get("id", "") == "callback" and not a.get("heard", false):
+			reached = false
 	for i in chat.asks.size():
 		var a: Dictionary = chat.asks[i]
 		if a.get("asked", false):
@@ -109,7 +113,7 @@ func _refresh() -> void:
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(0, 48 if touch else 36)
-		b.disabled = not _enabled or chat.get("typing", false)
+		b.disabled = not _enabled or chat.get("typing", false) or (not reached and chat.asks[i].get("id", "") != "callback")
 		b.pressed.connect(ask.bind(i))
 		_asks.add_child(b)
 	if left == 0:

@@ -1,20 +1,20 @@
 {
- "day": 28,
+ "day": 29,
  "lines": [
   {
-   "text": "New today: a computer that's run out of disk space."
+   "text": "New today: the phones are ringing at the helpdesk."
   },
   {
-   "text": "Remote on and open Storage. It's almost full.",
-   "at": 5.0
+   "text": "Answer before it rings out, and it's logged straight away.",
+   "at": 3.4
   },
   {
-   "text": "Downloads is theirs, so ask first. They say it can go.",
-   "at": 9.5
+   "text": "Miss one, and all you get is a vague voicemail.",
+   "at": 8.0
   },
   {
-   "text": "Clear it with Windows' own temporary files. Plenty of room.",
-   "at": 15.0
+   "text": "Ring them back on Messages to find out what's really wrong.",
+   "at": 12.8
   }
  ]
 }

@@ -1893,10 +1893,10 @@ func _make_disk(c: Dictionary) -> Dictionary:
 		"about": "Chat with %s, whose PC (%s) is out of disk space." % [c.user, target],
 		"log": [{"me": false, "text": "Hi! It's slowed right down and keeps saying it's low on disk space. Feel free to jump on."}],
 		"asks": [
-			{"q": "Is it OK if I clear out your Downloads folder?", "need": false,
+			{"id": "downloads", "q": "Is it OK if I clear out your Downloads folder?", "need": false,
 				"a": "Yes, go for it. It's just installers and copies of attachments, nothing I need." if d.dl_ok
 					else "Please don't! I keep the clips I'm still working on in there."},
-			{"q": "Can I empty your Recycle Bin?", "need": false,
+			{"id": "recycle", "q": "Can I empty your Recycle Bin?", "need": false,
 				"a": "Sure, anything in there can go." if d.rb_ok
 					else "Not yet, sorry: I binned a folder this morning and I'm not sure I meant to."},
 			{"q": "Did anything change just before it filled up?", "need": false, "a": {

@@ -42,6 +42,25 @@ const STEP_PAY := 0.5                  # multi-step tickets: each step pays this
 const MAX_QUEUE := 8
 const HINT_COST := 0.25                # Ask a Senior: each hint revealed takes this share off the step's pay
 const HOLD_WAIT := [70.0, 110.0]       # seconds a held ticket waits for its approval / purchase / delivery
+# Day 29: the phone. Some problems arrive as calls: answer before it rings out (P, or the Answer
+# button) and it's logged straight into the queue. Miss it and it's a voicemail: a few vague words,
+# the time it rang already off the SLA, reputation lost, and it can't be closed (and the command
+# prompt stays shut) until you call them back on the Messages tab.
+# Share of each kind that rings for you. The caller who "is on the phone" always rings; for the
+# others ("Call notes") the rest were taken and written up by a colleague.
+const CALL_KINDS := {"lockout": 1.0, "bitlocker": 1.0, "network": 1.0, "mfa": 0.55, "printer": 0.55, "driver": 0.55, "disk": 0.55}
+const RING_SECONDS := 12.0             # then it goes to voicemail
+const RING_EVERY := 2.2                # seconds between rings
+const REP_MISSED := 3.0
+const VM_GIST := {
+	"lockout": "I can't get into my account and I've got a meeting soon.",
+	"mfa": "Something weird's going on with my phone and my sign-ins.",
+	"bitlocker": "My laptop's stuck on a blue screen asking for some kind of key.",
+	"printer": "The printer's not working.",
+	"network": "Nothing's working here, I think it's the internet.",
+	"driver": "My new scanner won't work.",
+	"disk": "My computer keeps saying it's running out of space.",
+}
 const TOOL_ABOUT := {
 	"accounts": "Accounts: the client's users, groups, licences and sign-in settings. Nothing on this ticket needs a change here.",
 	"remote": "Remote Control: connect to one of the client's PCs and work on it. Nothing on this ticket needs it.",
@@ -78,6 +97,15 @@ var _answered := false
 var _next_spawn := 0.0
 var _next_id := 1001
 var _end_reason := ""
+var ringing: Dictionary = {}  # Day 29: the call ringing now: {t (the ticket it becomes), left, ring}
+var calls_answered := 0
+var calls_missed := 0
+var ring_scale := 1.0        # demo: how fast an unanswered call rings out
+var calls_on := true         # demo: no random calls (it rings the ones it wants with ring())
+var _call_rng := RandomNumberGenerator.new()  # its own stream, so calls don't change which tickets arrive
+var _call_bar: PanelContainer
+var _call_label: Label
+var _call_btn: Button
 
 # UI
 var _layout: BoxContainer
@@ -155,6 +183,10 @@ func start(seed_value := -1) -> void:
 		r.randomize()
 	gen = Tickets.new(r)
 	gen.demo = gen_demo
+	_call_rng.seed = r.seed + 29
+	ringing = {}
+	calls_answered = 0
+	calls_missed = 0
 	for t in queue:
 		t.row.queue_free()
 	queue.clear()
@@ -174,7 +206,7 @@ func start(seed_value := -1) -> void:
 	visible = true
 	_show_ticket({})
 	_update_hold_label()
-	_spawn()  # opens the first ticket straight away
+	_spawn({}, false)  # opens the first ticket straight away (never a call)
 	_update_bar()
 
 
@@ -189,11 +221,21 @@ func _process(delta: float) -> void:
 	if _next_spawn <= 0.0:
 		var progress := elapsed / SHIFT_SECONDS
 		_next_spawn = lerpf(SPAWN_GAP[0], SPAWN_GAP[1], progress) * gen.rng.randf_range(0.7, 1.3) / spawn_scale
-		var unread := queue.filter(func(q: Dictionary) -> bool: return not q.get("seen", false)).size()
+		var unread := queue.filter(func(q: Dictionary) -> bool: return not q.get("seen", false)).size() + int(not ringing.is_empty())
 		if queue.size() < MAX_QUEUE and unread < MAX_UNREAD:
 			_spawn()
 		else:  # held back: try again soon rather than after a whole gap
 			_next_spawn = 5.0 / spawn_scale
+	if not ringing.is_empty():
+		ringing.left -= delta * ring_scale
+		ringing.ring -= delta
+		if ringing.left <= 0.0:
+			_miss_call()
+		else:
+			if ringing.ring <= 0.0:
+				ringing.ring = RING_EVERY
+				_sfx("ring")
+			_update_call_bar()
 	for w in waiting.duplicate():  # on hold: back once what it waited on arrives (and there's room)
 		w.left -= delta * follow_scale
 		if w.left <= 0.0 and queue.size() < MAX_QUEUE:
@@ -227,6 +269,9 @@ func answer(i: int) -> void:
 		return
 	var opts: Array = current.options
 	if i < 0 or i >= opts.size():
+		return
+	if current.has("vm"):  # Day 29: a voicemail is all there is until you call them back
+		_show_toast("Call %s back first (Messages tab)" % current.user.get_slice(" ", 0), UI.ACCENT)
 		return
 	if _uses_tool(current):  # Toolbox tickets: "Done" or "Hold", judged on what was done in the tool
 		show_tab("ticket")  # the result shows on the ticket
@@ -480,6 +525,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_toolbox()
 	elif k == KEY_H:
 		ask_senior()
+	elif k == KEY_P:
+		answer_call()
 	elif k == KEY_W:
 		show_tab("ticket" if _tab == "wiki" else "wiki")
 	elif k == KEY_C:
@@ -511,7 +558,7 @@ func _return_from_hold(w: Dictionary) -> void:
 		return
 	returned += 1
 	t.id = w.t.id
-	_spawn(t)
+	_queue(t)
 	_show_toast("Back from hold: #%d" % t.id, UI.ACCENT)
 
 
@@ -523,12 +570,20 @@ func _update_hold_label() -> void:
 	_hold_label.text = "On hold (%d)\n%s" % [waiting.size(), "\n".join(lines)]
 
 
-func _spawn(t: Dictionary = {}) -> void:
+func _spawn(t: Dictionary = {}, can_ring := true) -> void:
 	if t.is_empty():
 		t = gen.make(first_kind)
 		first_kind = ""
 		t.id = _next_id
 		_next_id += 1
+		if can_ring and calls_on and ringing.is_empty() and _call_rng.randf() < CALL_KINDS.get(t.kind, 0.0):
+			ring(t)
+			return
+	_queue(t)
+
+
+## Into the queue (a new arrival, an answered call or voicemail, or a ticket back from hold).
+func _queue(t: Dictionary) -> void:
 	t.age = 0.0
 	t.sla = SLA[t.priority] + SLA_PER_STEP * t.get("steps", []).size()
 	t.row = _make_row(t)
@@ -538,6 +593,93 @@ func _spawn(t: Dictionary = {}) -> void:
 	_sfx("new")
 	if current.is_empty() and not _answered:
 		_show_ticket(t)
+
+
+# ------------------------------------------------------------------ phone (Day 29)
+## The phone rings with ticket t: it's only logged once answered, or once it goes to voicemail.
+func ring(t: Dictionary) -> void:
+	ringing = {"t": t, "left": RING_SECONDS, "ring": RING_EVERY}
+	_sfx("ring")
+	_update_call_bar()
+
+
+## Pick up: the caller explains and it's logged as a ticket, the SLA starting now.
+func answer_call() -> void:
+	if ringing.is_empty() or not running:
+		return
+	var t: Dictionary = ringing.t
+	ringing = {}
+	_update_call_bar()
+	calls_answered += 1
+	_queue(t)
+	_show_toast("Call logged: #%d" % t.id, UI.GOOD)
+
+
+## Rang out: a voicemail with almost nothing in it. The ticket arrives with the ring time already
+## gone from its SLA, and the details (and any command prompt) stay hidden until the caller is
+## rung back on the Messages tab.
+func _miss_call() -> void:
+	var t: Dictionary = ringing.t
+	ringing = {}
+	_update_call_bar()
+	calls_missed += 1
+	rep -= REP_MISSED
+	var first: String = t.user.get_slice(" ", 0)
+	var body: String = t.body
+	var quote := body.substr(body.find("\"") + 1, body.rfind("\"") - body.find("\"") - 1) if body.count("\"") >= 2 else body
+	if not t.has("chat"):
+		t.chat = {"with": t.user, "about": "Chat with %s, who left a voicemail." % t.user, "log": [], "asks": []}
+	t.vm = {"body": body, "info": t.info, "info_title": t.info_title}
+	t.chat.log = []  # the caller's opening line was for a live call: the callback replaces it
+	t.chat.asks.push_front({"id": "callback", "q": "Sorry I missed your call. What's going on?", "a": quote, "need": false})
+	t.body = "Voicemail from %s, %s: \"Hi, it's %s from %s. %s Can someone call me back, please?\"" % [
+		t.user, _clock.text, first, t.client, VM_GIST.get(t.kind, "Something's not working.")]
+	t.info_title = "Voicemail"
+	t.info = "You missed the call, so this voicemail is all there is.\nCall %s back on the Messages tab%s to find out what's wrong: you can't close it until you have." % [
+		first, "" if _touch else " (C)"]
+	_queue(t)
+	t.age = RING_SECONDS  # the SLA started when they rang
+	_show_toast("Missed call: -%d rep. Voicemail from %s" % [int(REP_MISSED), first], UI.BAD)
+	_sfx("warn")
+
+
+## Messages changed: a voicemail whose caller has been rung back now has the real details.
+func _on_chat_changed() -> void:
+	_sfx("type")
+	for t in queue:
+		if not t.has("vm"):
+			continue
+		var back := false
+		for a in t.chat.asks:
+			back = back or (a.get("id", "") == "callback" and a.get("heard", false))
+		if not back:
+			continue
+		t.body = t.vm.body
+		t.info = t.vm.info
+		t.info_title = t.vm.info_title
+		t.erase("vm")
+		if is_same(t, current) and not _answered:
+			_body.text = t.body
+			_info.text = t.info
+			_info_title.text = t.info_title
+			var live_term: bool = t.has("term") and t.get("term_live", true)
+			_term_row.visible = live_term
+			_chip_scroll.visible = live_term and _touch
+			_size_console()
+			if _tab == "msgs":
+				show_tab("msgs")
+			_show_toast("Called back: the details are on the ticket", UI.GOOD)
+
+
+func _update_call_bar() -> void:
+	if _call_bar == null:
+		return
+	_call_bar.visible = not ringing.is_empty() and running
+	if ringing.is_empty():
+		return
+	var t: Dictionary = ringing.t
+	_call_label.text = "Incoming call  ·  %s, %s  ·  voicemail in %ds" % [t.user, t.client, maxi(1, ceili(ringing.left / ring_scale))]
+	_call_btn.text = "Answer" if _touch else "Answer  (P)"
 
 
 func _breach(t: Dictionary) -> void:
@@ -588,9 +730,12 @@ func _most_urgent() -> Dictionary:
 func _end(reason: String) -> void:
 	running = false
 	_end_reason = reason
+	ringing = {}
+	_update_call_bar()
 	shift_ended.emit({
 		"cash": cash, "solved": solved, "correct": correct, "breaches": breaches,
 		"rep": int(maxf(rep, 0.0)), "reason": reason, "hints": hints_asked, "returned": returned,
+		"calls": calls_answered + calls_missed, "missed": calls_missed,
 		"at_five": reason.begins_with("5:00pm"),  # made it to 5pm (the client didn't walk)
 	})
 
@@ -645,7 +790,7 @@ func _show_ticket(t: Dictionary) -> void:
 	_info_title.text = t.info_title
 	_info.text = t.info
 	_size_console()
-	var live_term: bool = t.has("term") and t.get("term_live", true)  # the fix step: the console is evidence only
+	var live_term: bool = t.has("term") and t.get("term_live", true) and not t.has("vm")  # the fix step: the console is evidence only
 	_term_row.visible = live_term
 	_chip_scroll.visible = live_term and _touch
 	_chip_scroll.scroll_horizontal = 0
@@ -682,7 +827,7 @@ func _show_ticket(t: Dictionary) -> void:
 
 ## Run a command in the open ticket's simulated command prompt and append the output.
 func run_command(line: String) -> void:
-	if current.is_empty() or not current.has("term") or not running or _answered or not current.get("term_live", true):
+	if current.is_empty() or not current.has("term") or not running or _answered or not current.get("term_live", true) or current.has("vm"):
 		return
 	line = line.strip_edges()
 	_term_input.text = ""
@@ -897,6 +1042,22 @@ func _build() -> void:
 	else:
 		_sound_btn.visible = false
 
+	# Day 29: the phone, under the top bar so it shows on every screen
+	_call_bar = PanelContainer.new()
+	_call_bar.add_theme_stylebox_override("panel", UI.box(UI.ACCENT.darkened(0.55), 8, 10, UI.ACCENT))
+	_call_bar.visible = false
+	root.add_child(_call_bar)
+	var ch := HBoxContainer.new()
+	ch.add_theme_constant_override("separation", 12)
+	_call_bar.add_child(ch)
+	_call_label = UI.wrap(UI.label(ch, "", 16, UI.TEXT))
+	_call_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_call_btn = Button.new()
+	_call_btn.focus_mode = Control.FOCUS_NONE
+	_call_btn.custom_minimum_size = Vector2(110, 44)
+	_call_btn.pressed.connect(answer_call)
+	ch.add_child(_call_btn)
+
 	_layout = BoxContainer.new()
 	_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_layout.add_theme_constant_override("separation", 10)
@@ -987,7 +1148,7 @@ func _build() -> void:
 	_msgs = Messages.new()
 	_msgs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_msgs.visible = false
-	_msgs.changed.connect(func() -> void: _sfx("type"))
+	_msgs.changed.connect(_on_chat_changed)
 	tcol.add_child(_msgs)
 	_tool_empty = UI.wrap(UI.label(tcol, "", 15, UI.MUTED))
 	var dscroll := ScrollContainer.new()

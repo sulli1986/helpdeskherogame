@@ -14,6 +14,7 @@ const CLOSE_CALL := 25    # reputation under this at 5pm
 const QUICK := 0.75       # share of the SLA still to go
 const CENTURY := 100
 const REGULAR := 10
+const PHONES := 5         # calls in one shift, every one answered
 
 const LIST := [
 	{"id": "first", "name": "First fix", "about": "Close your first ticket right."},
@@ -31,6 +32,7 @@ const LIST := [
 	{"id": "promoted", "name": "Moving up", "about": "Win your first promotion."},
 	{"id": "top", "name": "Top of the ladder", "about": "Reach %s." % Career.RANKS[-1].title},
 	{"id": "regular", "name": "Regular", "about": "Work %d shifts." % REGULAR},
+	{"id": "phones", "name": "On the phones", "about": "Answer every call in a shift, with at least %d calls." % PHONES},
 ]
 
 
@@ -131,6 +133,8 @@ static func on_shift(career: Dictionary, stats: Dictionary) -> Array:
 		ids.append("big")
 	if stats.get("at_five", false) and int(stats.rep) < CLOSE_CALL:
 		ids.append("close")
+	if int(stats.get("calls", 0)) >= PHONES and int(stats.get("missed", 0)) == 0:
+		ids.append("phones")
 	return _grant(career, ids + _career_ids(career))
 
 
