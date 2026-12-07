@@ -60,7 +60,16 @@ const VM_GIST := {
 	"network": "Nothing's working here, I think it's the internet.",
 	"driver": "My new scanner won't work.",
 	"disk": "My computer keeps saying it's running out of space.",
+	"metoo": "I think the internet's down, nothing will load.",
 }
+# Day 30: one outage, many callers. While a client's internet is down (an open network ticket, in
+# the queue or on hold), colleagues ring about it too (Tickets.me_too). Link the ones in the office
+# to the open incident: they leave the queue and close with it, each paying LINK_PAY of a P3 when
+# it's fixed (nothing if it fails or breaches). Callers at home are on their own internet.
+const METOO_FIRST := [25.0, 45.0]      # seconds after the outage is logged before the first colleague rings
+const METOO_GAP := [35.0, 55.0]        # then between calls
+const METOO_CALLS := [1, 3]            # colleagues who ring per outage
+const LINK_PAY := 0.5
 const TOOL_ABOUT := {
 	"accounts": "Accounts: the client's users, groups, licences and sign-in settings. Nothing on this ticket needs a change here.",
 	"remote": "Remote Control: connect to one of the client's PCs and work on it. Nothing on this ticket needs it.",
@@ -102,6 +111,8 @@ var calls_answered := 0
 var calls_missed := 0
 var ring_scale := 1.0        # demo: how fast an unanswered call rings out
 var calls_on := true         # demo: no random calls (it rings the ones it wants with ring())
+var linked := 0              # Day 30: tickets linked to an open outage this shift
+var metoo_scale := 1.0       # demo: colleagues ring sooner
 var _call_rng := RandomNumberGenerator.new()  # its own stream, so calls don't change which tickets arrive
 var _call_bar: PanelContainer
 var _call_label: Label
@@ -187,6 +198,7 @@ func start(seed_value := -1) -> void:
 	ringing = {}
 	calls_answered = 0
 	calls_missed = 0
+	linked = 0
 	for t in queue:
 		t.row.queue_free()
 	queue.clear()
@@ -236,12 +248,15 @@ func _process(delta: float) -> void:
 				ringing.ring = RING_EVERY
 				_sfx("ring")
 			_update_call_bar()
+	_ring_me_too(delta)
 	for w in waiting.duplicate():  # on hold: back once what it waited on arrives (and there's room)
 		w.left -= delta * follow_scale
 		if w.left <= 0.0 and queue.size() < MAX_QUEUE:
 			_return_from_hold(w)
 
 	for t in queue.duplicate():
+		if not t in queue:  # removed this frame (an outage's callers go with it)
+			continue
 		t.age += delta
 		var left: float = t.sla - t.age
 		var bar: ProgressBar = t.row.get_meta("bar")
@@ -306,6 +321,15 @@ func answer(i: int) -> void:
 			current.proof_ok = false
 			var lead := "" if current.get("step_name", "") == "Verify" else "Right fault, but you named it before a test showed it.\n"
 			current.explain = "%s%s.\n%s" % [lead, ".\n".join(missing), current.explain]
+	if ok and current.has("chat"):  # Day 30: a question the right answer depended on (Messages tab)
+		var unasked: Array = Messages.check(current.chat)
+		if not unasked.is_empty():
+			ok = false
+			current.proof_ok = false
+			current.explain = "Right call, but a guess.\n%s.\n%s" % [".\n".join(unasked), current.explain]
+	if ok and current.get("link", "") == current.options[i]:
+		_link(i)
+		return
 	_resolve(ok, i)
 
 
@@ -454,6 +478,10 @@ func _resolve(ok: bool, i: int) -> void:
 	if more:
 		_advance_step(current)
 	else:
+		if not current.get("parked", false):
+			var also := _close_linked(current, ok)
+			if also != "":
+				_feedback_label.text += "\n\n" + also
 		_remove(current)
 		ticket_closed.emit({"kind": current.kind, "ok": ok, "priority": current.priority,
 			"left": clampf(1.0 - current.age / current.sla, 0.0, 1.0), "held": current.get("parked", false),
@@ -491,7 +519,7 @@ func _advance_step(t: Dictionary) -> void:
 	t.answer = st.answer
 	t.hints = st.get("hints", [])
 	t.hints_used = 0  # a new step: the senior starts over, and so does the cost
-	(t.row.get_meta("subject") as Label).text = "%s  (step %d: %s)" % [t.subject, t.step_no, st.name]
+	_update_row_subject(t)
 
 
 func next_ticket() -> void:
@@ -558,6 +586,8 @@ func _return_from_hold(w: Dictionary) -> void:
 		return
 	returned += 1
 	t.id = w.t.id
+	if w.t.has("linked"):  # Day 30: callers linked to an outage stay linked while it's on hold
+		t.linked = w.t.linked
 	_queue(t)
 	_show_toast("Back from hold: #%d" % t.id, UI.ACCENT)
 
@@ -586,6 +616,8 @@ func _spawn(t: Dictionary = {}, can_ring := true) -> void:
 func _queue(t: Dictionary) -> void:
 	t.age = 0.0
 	t.sla = SLA[t.priority] + SLA_PER_STEP * t.get("steps", []).size()
+	if t.kind == "network" and not t.has("metoo"):  # Day 30: the rest of the office will ring about it too
+		t.metoo = {"left": _call_rng.randi_range(METOO_CALLS[0], METOO_CALLS[1]), "next": _call_rng.randf_range(METOO_FIRST[0], METOO_FIRST[1])}
 	t.row = _make_row(t)
 	queue.append(t)
 	_queue_list.add_child(t.row)
@@ -682,6 +714,126 @@ func _update_call_bar() -> void:
 	_call_btn.text = "Answer" if _touch else "Answer  (P)"
 
 
+# ------------------------------------------------------------------ one outage, many callers (Day 30)
+## An open ticket (in the queue or on hold) by number, or {}.
+func _find_open(id: int) -> Dictionary:
+	for t in queue:
+		if t.id == id:
+			return t
+	for w in waiting:
+		if w.t.id == id:
+			return w.t
+	return {}
+
+
+## While a network ticket is open, colleagues at the same client ring about the outage too.
+func _ring_me_too(delta: float) -> void:
+	var open: Array = queue.duplicate()
+	for w in waiting:
+		open.append(w.t)
+	for p in open:
+		if not p.has("metoo") or p.metoo.left <= 0:
+			continue
+		# Only while the office is really down: not once it's fixed (Verify), on the 4G/5G backup, or back from hold.
+		if p.get("step_name", "") == "Verify" or p.get("follow", false) or (p.has("net") and p.net.get("on_wan2", false)):
+			continue
+		p.metoo.next -= delta * metoo_scale
+		if p.metoo.next > 0.0:
+			continue
+		if not calls_on or not ringing.is_empty() or queue.size() >= MAX_QUEUE:
+			p.metoo.next = 5.0  # the line's busy: they try again shortly
+			continue
+		p.metoo.left -= 1
+		p.metoo.next = _call_rng.randf_range(METOO_GAP[0], METOO_GAP[1])
+		var t: Dictionary = gen.me_too(p, p.id)
+		t.id = _next_id
+		_next_id += 1
+		ring(t)
+		return
+
+
+## Link the open me-too ticket to its outage: it leaves the queue and closes when that's fixed.
+func _link(i: int) -> void:
+	var p := _find_open(current.parent)
+	_answered = true
+	solved += 1
+	correct += 1
+	linked += 1
+	rep = minf(100.0, rep + REP_RIGHT)
+	var pay := int(round(PAY[3] * LINK_PAY * (1.0 - HINT_COST * current.get("hints_used", 0)) * pay_mult / 10.0)) * 10
+	var head := "Linked to #%d. It closes when the outage is fixed, and pays $%d then (nothing if the outage escalates or breaches)." % [current.parent, pay]
+	if p.is_empty():  # the outage closed while this one was open on screen: it goes with it, unpaid
+		head = "Right call, but #%d is already closed (%s), so this one closes with it: no pay." % [current.parent,
+			"fixed" if current.get("parent_ok", false) else "escalated to Tier 2"]
+	else:
+		if not p.has("linked"):
+			p.linked = []
+		p.linked.append({"id": current.id, "user": current.user, "pay": pay})
+		if p.has("row") and is_instance_valid(p.row) and p in queue:
+			_update_row_subject(p)
+	cash_earned.emit(0, true)  # worked and right now; the pay comes when the outage is fixed
+	_show_toast("Linked to #%d" % current.parent, UI.GOOD)
+	_sfx("right")
+	_mark_options(i)
+	_feedback_label.text = "%s\n\n%s" % [head, current.explain]
+	_next_btn.text = _next_hint()
+	_feedback.add_theme_stylebox_override("panel", UI.box(UI.GOOD.darkened(0.6), 8, 14))
+	_feedback.visible = true
+	_scroll_to_feedback()
+	_update_senior()
+	_remove(current)
+	ticket_closed.emit({"kind": current.kind, "ok": true, "priority": current.priority,
+		"left": clampf(1.0 - current.age / current.sla, 0.0, 1.0), "held": false, "follow": false, "verified": false})
+
+
+## The outage t is closed (fixed if ok): its linked tickets close with it, and colleagues still in the
+## queue (or ringing) about it are told it's back. Returns a line for the feedback panel, or "".
+func _close_linked(t: Dictionary, ok: bool) -> String:
+	var links: Array = t.get("linked", [])
+	var gone: Array = []  # unlinked office callers: it's working for them again, nothing to do
+	for q in queue.duplicate():
+		if q.get("parent", -1) == t.id:
+			q.parent_ok = ok  # for the one left open on screen (see _link)
+		if q.get("parent", -1) == t.id and not q.get("home", false) and not (is_same(q, current) and not _answered):
+			gone.append("#%d" % q.id)
+			_remove(q)
+	if not ringing.is_empty() and ringing.t.get("parent", -1) == t.id and not ringing.t.get("home", false):
+		ringing = {}
+		_update_call_bar()
+	t.erase("metoo")
+	var out := ""
+	if not links.is_empty():
+		var ids := ", ".join(links.map(func(l: Dictionary) -> String: return "#%d" % l.id))
+		if ok:
+			var pay := 0
+			for l in links:
+				pay += int(l.pay)
+			cash += pay
+			cash_earned.emit(pay, false)
+			out = "Linked ticket%s %s closed with it: +$%d." % ["" if links.size() == 1 else "s", ids, pay]
+			_show_toast("+$%d linked" % pay, UI.GOOD)
+		else:
+			out = "Linked ticket%s %s stay%s down with it: no pay for %s." % ["" if links.size() == 1 else "s", ids, "s" if links.size() == 1 else "", "it" if links.size() == 1 else "them"]
+	if not gone.is_empty():
+		out += ("\n" if out != "" else "") + "%s rang about the same outage: %s." % [", ".join(gone),
+			("it's working for them again, so %s off the queue" % ("it's" if gone.size() == 1 else "they're")) if ok
+			else "Tier 2 took %s with the outage" % ("it" if gone.size() == 1 else "them")]
+	return out
+
+
+## The queue row's subject line: the step it's on and how many callers are linked to it.
+func _row_text(t: Dictionary) -> String:
+	var s: String = t.subject
+	if t.has("step_name") and t.get("step_no", 1) > 1:
+		s = "%s  (step %d: %s)" % [t.subject, t.step_no, t.step_name]
+	var n: int = t.get("linked", []).size()
+	return s if n == 0 else "%s  ·  %d linked" % [s, n]
+
+
+func _update_row_subject(t: Dictionary) -> void:
+	(t.row.get_meta("subject") as Label).text = _row_text(t)
+
+
 func _breach(t: Dictionary) -> void:
 	breaches += 1
 	rep -= REP_BREACH
@@ -706,6 +858,9 @@ func _breach(t: Dictionary) -> void:
 		_feedback_label.text = "SLA breached before you finished. The client escalated to their account manager."
 		_next_btn.text = _next_hint()
 		_feedback.add_theme_stylebox_override("panel", UI.box(UI.BAD.darkened(0.6), 8, 14))
+	var also := _close_linked(t, false)
+	if also != "" and t.id == current.get("id", -1):
+		_feedback_label.text += "\n\n" + also
 	_remove(t)
 
 
@@ -735,7 +890,7 @@ func _end(reason: String) -> void:
 	shift_ended.emit({
 		"cash": cash, "solved": solved, "correct": correct, "breaches": breaches,
 		"rep": int(maxf(rep, 0.0)), "reason": reason, "hints": hints_asked, "returned": returned,
-		"calls": calls_answered + calls_missed, "missed": calls_missed,
+		"calls": calls_answered + calls_missed, "missed": calls_missed, "linked": linked,
 		"at_five": reason.begins_with("5:00pm"),  # made it to 5pm (the client didn't walk)
 	})
 
@@ -785,6 +940,9 @@ func _show_ticket(t: Dictionary) -> void:
 	if t.has("step_name"):
 		var total: int = t.get("step_no", 1) + t.steps.size()
 		_meta.text += "  ·  Step %d of %d: %s" % [t.get("step_no", 1), total, t.step_name]
+	var links: Array = t.get("linked", [])
+	if not links.is_empty():
+		_meta.text += "  ·  Linked: %s" % ", ".join(links.map(func(l: Dictionary) -> String: return "#%d" % l.id))
 	_meta.add_theme_color_override("font_color", UI.PRIORITY[t.priority])
 	_body.text = t.body
 	_info_title.text = t.info_title
@@ -989,6 +1147,8 @@ func _make_row(t: Dictionary) -> PanelContainer:
 	var subj := UI.label(v, t.subject, 14, UI.MUTED)
 	subj.clip_text = true
 	row.set_meta("subject", subj)
+	if t.has("step_name") and t.get("step_no", 1) > 1 or not t.get("linked", []).is_empty():
+		subj.text = _row_text(t)
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
 	bar.custom_minimum_size = Vector2(0, 5)

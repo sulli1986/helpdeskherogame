@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 30 — 2026-12-08
+- One outage, many callers: when a client's internet goes down, the rest of the office rings about it too. Ask each caller on the Messages tab where they're working
+- In the office? It's the same fault: link their ticket to the open outage instead of working it twice. Linked tickets leave your queue and pay out when you fix the outage, but pay nothing if it escalates or breaches its SLA
+- Working from home? The office outage can't explain that: it's their own internet, so talk them through restarting their home router. Your shift report counts the tickets you linked
+
 ## Day 29 — 2026-12-07
 - The phones are ringing: some problems now arrive as calls. Answer before it rings out (the Answer button, or P) and it's logged straight into your queue
 - Miss it and it goes to voicemail: a few vague words, a little reputation lost, and the time it rang already gone from the SLA. Ring them back on the Messages tab to hear what's wrong: you can't close it until you have

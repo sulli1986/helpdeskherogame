@@ -57,18 +57,26 @@ func start(m: Node) -> void:
 	_timeline = [
 		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
 		[0.0, _start_shift],
-		[0.3, _ring.bind("lockout")],
-		[3.4, desk.answer_call],
-		[5.6, func() -> void:
-			desk.ring_scale = 2.6  # rings out in about 4.6s
-			_ring("network")],
-		[10.6, func() -> void: desk.open_ticket(desk.queue[-1])],
-		[13.0, desk.show_tab.bind("msgs")],
-		[13.8, func() -> void: desk._msgs.ask(0)],
-		[16.8, desk.show_tab.bind("ticket")],
-		[17.6, func() -> void:
+		[0.3, _ring_metoo.bind(false)],   # Day 30: a colleague in the office rings about the outage
+		[2.4, desk.answer_call],
+		[3.2, func() -> void: desk.open_ticket(desk.queue[-1])],
+		[4.6, desk.show_tab.bind("msgs")],
+		[5.0, func() -> void: desk._msgs.ask(0)],
+		[7.6, desk.show_tab.bind("ticket")],
+		[8.2, _pick_link.bind(true)],
+		[9.0, _ring_metoo.bind(true)],    # one working from home: their own internet
+		[10.6, desk.answer_call],
+		[11.2, func() -> void: desk.open_ticket(desk.queue[-1])],
+		[12.4, desk.show_tab.bind("msgs")],
+		[12.8, func() -> void: desk._msgs.ask(0)],
+		[15.4, desk.show_tab.bind("ticket")],
+		[16.0, _pick_link.bind(false)],
+		[17.8, func() -> void:  # back to the outage, now fixed on the Network Map: prove it from the PC
+			desk._advance_step(desk.queue[0])
+			desk.open_ticket(desk.queue[0])],
+		[18.2, func() -> void:
 			_auto = true
-			_step_t = 0.4],
+			_step_t = 0.3],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
@@ -76,17 +84,38 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 29: the phone. A call rings over the open ticket and is answered; a second rings out to
-	# voicemail, gets rung back on Messages, and then the autopilot works it in the command prompt.
-	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the calls
+	# Day 30: one outage, many callers. The office's internet outage is open at its Fix step;
+	# a colleague in the office rings and is linked to it, one at home is talked through their own
+	# router, then (fixed off screen) proving the fix closes the linked ticket with it.
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the outage's callers
 	desk.calls_on = false    # only the calls rung below
-	desk.first_kind = "printer"
+	desk.gen_demo = {"net_fault": "dns"}
+	desk.first_kind = "network"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
 	desk.elapsed = 150.0  # late morning
 	desk.solved = 3
 	desk.correct = 3
 	desk.cash = 760
+	var t: Dictionary = desk.current  # already diagnosed: the office is still down while it's fixed
+	desk._advance_step(t)
+	desk._show_ticket(t)
+
+
+## Day 30: a colleague of the outage's caller rings about it (home: working from home today).
+func _ring_metoo(home: bool) -> void:
+	desk.gen.demo["metoo_home"] = home
+	var p: Dictionary = desk.queue[0]
+	var t: Dictionary = desk.gen.me_too(p, p.id)
+	t.id = desk._next_id
+	desk._next_id += 1
+	desk.ring(t)
+
+
+## Day 30: link the open caller to the outage, or (home) talk them through their own router.
+func _pick_link(link: bool) -> void:
+	var opts: Array = desk.current.options
+	desk.answer(opts.find(desk.current.link) if link else desk.current.answer)
 
 
 ## Day 29: the phone rings with a new ticket of this kind.

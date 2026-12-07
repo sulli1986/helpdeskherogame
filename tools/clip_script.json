@@ -1,20 +1,20 @@
 {
- "day": 29,
+ "day": 30,
  "lines": [
   {
-   "text": "New today: the phones are ringing at the helpdesk."
+   "text": "New today: when the internet's down, the whole office calls."
   },
   {
-   "text": "Answer before it rings out, and it's logged straight away.",
-   "at": 3.4
+   "text": "Ask where they are. In the office? Link them to the outage.",
+   "at": 4.6
   },
   {
-   "text": "Miss one, and all you get is a vague voicemail.",
-   "at": 8.0
+   "text": "Working from home? That's their own internet, not yours.",
+   "at": 11.2
   },
   {
-   "text": "Ring them back on Messages to find out what's really wrong.",
-   "at": 12.8
+   "text": "Fix the outage, and every linked ticket closes with it.",
+   "at": 18.0
   }
  ]
 }

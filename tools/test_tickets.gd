@@ -49,6 +49,7 @@ func _init() -> void:
 		# A ticket type whose right answer never varies is a memory test, not a puzzle.
 		if answers.size() < 2:
 			_fail(kind, "right answer never changes across %d tickets" % PER_KIND)
+	_test_me_too(g)
 	if follow_ups == 0:
 		_fail("all", "no ticket ever comes back from hold")
 	print("tickets: %d kinds x %d (+%d back from hold), %d failure(s)" % [T.KINDS.size(), PER_KIND, follow_ups, fails])
@@ -1134,3 +1135,26 @@ func _disk_do(c: Dictionary, pc: String, what: String, ids: Array) -> void:
 	var asks: Array = c.rc.chat.asks
 	c.rc.acts.append({"pc": pc, "what": what, "ids": ids,
 		"heard": {"downloads": asks[0].get("heard", false), "recycle": asks[1].get("heard", false)}})
+
+
+## Day 30: colleagues ringing about an open outage. The right answer follows from where they are
+## (Messages, needed), the link option names the outage, and both cases happen.
+func _test_me_too(g) -> void:
+	var seen := {}
+	for i in PER_KIND:
+		var p: Dictionary = g.make("network")
+		var t: Dictionary = g.me_too(p, 1001 + i)
+		_check("metoo", t)
+		if t.client != p.client or t.user == p.user:
+			_fail("metoo", "caller isn't a colleague at the same client")
+		if t.options.find(t.link) < 0 or not ("#%d" % (1001 + i)) in t.link:
+			_fail("metoo", "link option missing or names the wrong ticket")
+		var where: String = t.chat.asks[0].a
+		var home: bool = "home" in where
+		if home != t.home or (t.options[t.answer] == t.link) == home:
+			_fail("metoo", "right answer doesn't follow from where the caller is")
+		if not t.chat.asks[0].need:
+			_fail("metoo", "where they are isn't a needed question")
+		seen[home] = true
+	if seen.size() < 2:
+		_fail("metoo", "never both an office and a home caller")

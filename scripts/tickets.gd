@@ -2261,3 +2261,61 @@ func _shuffle_options(t: Dictionary) -> void:
 		opts[i] = opts[j]
 		opts[j] = tmp
 	t.answer = opts.find(right)
+
+
+# ---------------------------------------------------------------- Day 30: one outage, many callers
+## While an office internet outage (a network ticket, `p`) is open, colleagues at the same client
+## ring about it too. One fault gets one ticket: a caller in the office is linked to the open
+## incident (desk.gd closes the linked tickets when it's fixed). A caller working from home is on
+## their own internet, which the office outage can't explain. Where they are is on Messages.
+## `pid` is the open incident's ticket number. Not in KINDS: desk.gd rings these only during an outage.
+func me_too(p: Dictionary, pid: int) -> Dictionary:
+	var first: String = _pick(FIRST)
+	var last: String = _pick(LAST)
+	while "%s %s" % [first, last] == p.user or first == p.user.get_slice(" ", 0):
+		first = _pick(FIRST)
+		last = _pick(LAST)
+	var user := "%s %s" % [first, last]
+	var home: bool = demo.get("metoo_home", rng.randf() < 0.3)
+	var where: String = ("At home today, on my own Wi-Fi. My phone's on the same Wi-Fi and that won't load anything either." if home
+		else _pick(["In the office, at my desk. Everyone around me has lost it too.", "In the office, at reception. Nobody here can get online."]))
+	var chat := {
+		"with": user, "about": "Chat with %s, who rang about the internet." % user, "log": [],
+		"asks": [
+			{"id": "where", "q": "Are you in the office today, or working from somewhere else?", "a": where, "need": true,
+				"missing": "You never asked %s where they were, so whether it's the office outage was a guess" % first},
+			{"q": "When did it stop working?", "a": _pick(["A few minutes ago.", "About ten minutes ago, I think.", "Just now, halfway through an email."]), "need": false},
+			{"q": "Have you tried restarting your computer?", "a": "Yes, just now. Still nothing.", "need": false},
+		],
+	}
+	var link := "Link it to #%d, the office outage: it's the same fault" % pid
+	var router := "Not the office outage: talk them through restarting their home router"
+	var options := [link, router, "Log it as a second P1 outage and diagnose it from scratch"]
+	var t := {
+		"kind": "metoo",
+		"client": p.client,
+		"user": user,
+		"parent": pid,
+		"home": home,
+		"priority": 3,
+		"subject": _pick(["Is the internet down?", "No internet for me either", "Can't get on anything"]),
+		"body": "%s: \"Is the internet down? Nothing will load for me, websites or email.\"" % first,
+		"chat": chat,
+		"info_title": "Open incident at %s" % p.client,
+		"info": "#%d  P%d  %s\nLogged by %s: %s\n\nOne fault, one ticket: link callers hit by the same outage to it, and they close when it's fixed.\nOnly people on the office's network are part of it." % [
+			pid, p.priority, p.subject, p.user, p.body.substr(p.body.find("\"")) if "\"" in p.body else p.body],
+		"question": "Ask where they are (Messages tab), then: is this the office outage?",
+		"options": options,
+		"answer": 1 if home else 0,
+		"hints": [
+			"Ask %s on the Messages tab where they're working today: the office outage only reaches people on the office's network." % first,
+			("%s is at home, and their phone on the same Wi-Fi can't load anything either: that's their own internet, not the office's." % first) if home
+				else ("%s is in the office, where nobody can get online: it's the same fault as #%d." % [first, pid]),
+			"Ask where they are (C), then pick \"%s\"." % (router if home else link),
+		],
+		"explain": ("%s is working from home, and their phone on the same Wi-Fi can't load anything either, so it's their home connection: the office outage has nothing to do with it. Restarting the home router (off for 30 seconds, then on) is the first step; if that doesn't bring it back, their internet provider is next. Linking it to #%d would leave them waiting on a fix that never reaches them." % [first, pid]) if home
+			else ("%s is in the office, where nobody can get online: it's the same outage as #%d. Link it, so the fault has one ticket (one fix, one set of updates) and this one closes when that's fixed. Diagnosing it again would just find the same fault twice." % [first, pid]),
+	}
+	t.link = link  # desk.gd: picking this (rightly) links the ticket rather than closing it
+	_shuffle_options(t)
+	return t
