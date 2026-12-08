@@ -48,7 +48,7 @@ const HOLD_WAIT := [70.0, 110.0]       # seconds a held ticket waits for its app
 # prompt stays shut) until you call them back on the Messages tab.
 # Share of each kind that rings for you. The caller who "is on the phone" always rings; for the
 # others ("Call notes") the rest were taken and written up by a colleague.
-const CALL_KINDS := {"lockout": 1.0, "bitlocker": 1.0, "network": 1.0, "mfa": 0.55, "printer": 0.55, "driver": 0.55, "disk": 0.55}
+const CALL_KINDS := {"lockout": 1.0, "bitlocker": 1.0, "network": 1.0, "mfa": 0.55, "printer": 0.55, "driver": 0.55, "disk": 0.55, "missing": 0.55}
 const RING_SECONDS := 12.0             # then it goes to voicemail
 const RING_EVERY := 2.2                # seconds between rings
 const REP_MISSED := 3.0
@@ -60,6 +60,7 @@ const VM_GIST := {
 	"network": "Nothing's working here, I think it's the internet.",
 	"driver": "My new scanner won't work.",
 	"disk": "My computer keeps saying it's running out of space.",
+	"missing": "I'm waiting on an important email and it still hasn't come.",
 	"metoo": "I think the internet's down, nothing will load.",
 }
 # Day 30: one outage, many callers. While a client's internet is down (an open network ticket, in
@@ -602,6 +603,7 @@ func _update_hold_label() -> void:
 
 func _spawn(t: Dictionary = {}, can_ring := true) -> void:
 	if t.is_empty():
+		gen.now_mins = int((START_HOUR + (END_HOUR - START_HOUR) * clampf(elapsed / SHIFT_SECONDS, 0.0, 1.0)) * 60.0)
 		t = gen.make(first_kind)
 		first_kind = ""
 		t.id = _next_id

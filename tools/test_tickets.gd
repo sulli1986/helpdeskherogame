@@ -149,9 +149,12 @@ func _check(kind: String, t: Dictionary) -> void:
 			for o in d.od + d.local:
 				text += " " + " ".join([o.name, o.path, o.about]).to_lower()
 	if t.has("mail"):
-		_check_mail(kind, t)
+		if t.mail.goal.kind == "where":
+			_check_missing(kind, t)
+		else:
+			_check_mail(kind, t)
 		for x in t.mail.msgs:
-			text += " " + " ".join([x.from_name, x.from_addr, x.reply_to, x.subject, x.auth, x.links, x.attach, x.note]).to_lower()
+			text += " " + " ".join([x.from_name, x.from_addr, x.reply_to, x.subject, x.auth, x.links, x.attach, x.note, x.get("status", ""), x.get("detail", "")]).to_lower()
 	if t.has("bench"):
 		_check_bench(kind, t)
 		for lt in t.bench.laptops:
@@ -805,6 +808,94 @@ func _check_mail(kind: String, t: Dictionary) -> void:
 			node.free()
 			if M.check(c, hold).is_empty():
 				_fail(kind, "mail: acting on another email wasn't caught")
+
+
+## Day 31: a missing email (Mail Console + Messages). Doing exactly the right thing passes (release
+## if quarantined, hear the needed chat lines, Done or Hold to match); each wrong move is caught: the
+## wrong close, an allow entry, a block, deleting it, skipping the release or a needed line, and every
+## wrong thing told to the caller.
+func _check_missing(kind: String, t: Dictionary) -> void:
+	var M = load("res://scripts/mail.gd")
+	var Msg = load("res://scripts/messages.gd")
+	var m: Dictionary = t.mail
+	var goal: Dictionary = m.goal
+	if t.options.size() != 2 or t.answer != (1 if goal.hold else 0) or goal.hold != (goal.case in ["dmarc", "never"]):
+		_fail(kind, "missing: options must be Done / Hold, answer matching the case")
+	var target: Dictionary = M._msg_in(m.msgs, goal.id)
+	if (goal.case == "never") != target.is_empty():
+		_fail(kind, "missing: the email must be in the trace unless it never reached us")
+		return
+	if not target.is_empty() and (target.recips[0].name != t.user or not target.subject in t.info or not target.has("status")):
+		_fail(kind, "missing: traced email isn't the caller's, or has no status")
+	if goal.case == "never" and goal.id != -1:
+		_fail(kind, "missing: never-arrived goal points at a message")
+	var subjects := {}
+	for x in m.msgs:
+		if subjects.has(x.subject) or not x.has("status") or not x.has("detail"):
+			_fail(kind, "missing: duplicate subject or no trace status")
+		subjects[x.subject] = true
+	if goal.release != (goal.case == "quar"):
+		_fail(kind, "missing: release goal doesn't match the case")
+	var tells := 0
+	for a in t.chat.asks:
+		if a.has("tell"):
+			if a.need != (a.tell == goal.case) or a.has("wrong") == a.need:
+				_fail(kind, "missing: tell '%s' judged wrongly" % a.tell)
+			if a.need:
+				tells += 1
+	if tells != 1:
+		_fail(kind, "missing: exactly one right thing to tell them (%d)" % tells)
+	var musts: Array = ["release"] if goal.release else []
+	var run := func(acts: Array, held: bool, hear: Array, on_id := -2) -> Array:
+		var c: Dictionary = m.duplicate(true)
+		var node = M.new()
+		node.mail = c
+		node.selected = goal.id if on_id == -2 else on_id
+		for a in acts:
+			node.act(a)
+		node.free()
+		var ch: Dictionary = t.chat.duplicate(true)
+		for i in hear:
+			ch.asks[i].asked = true
+			ch.asks[i].heard = true
+		return M.check(c, held) + Msg.check(ch)
+	var need: Array = []
+	var wrong: Array = []
+	for i in t.chat.asks.size():
+		if t.chat.asks[i].need:
+			need.append(i)
+		elif t.chat.asks[i].has("wrong"):
+			wrong.append(i)
+	var right: Array = run.call(musts, goal.hold, need)
+	if not right.is_empty():
+		_fail(kind, "missing: doing it right doesn't pass: %s" % str(right))
+	if run.call(musts, not goal.hold, need).is_empty():
+		_fail(kind, "missing: the wrong close (Done / Hold) wasn't caught")
+	for i in need:
+		if run.call(musts, goal.hold, need.filter(func(x: int) -> bool: return x != i)).is_empty():
+			_fail(kind, "missing: skipping a needed chat line wasn't caught")
+	for i in wrong:
+		if run.call(musts, goal.hold, need + [i]).is_empty():
+			_fail(kind, "missing: telling them something wrong wasn't caught")
+	if goal.release and run.call([], goal.hold, need).is_empty():
+		_fail(kind, "missing: leaving it in quarantine wasn't caught")
+	if not target.is_empty():
+		for k in ["allow", "addr", "domain"] + (["purge"] if goal.case in ["junk", "other"] else []):
+			if run.call(musts + [k], goal.hold, need).is_empty():
+				_fail(kind, "missing: doing %s wasn't caught" % k)
+	for x in m.msgs:  # acting on another email is always wrong (after doing the right thing)
+		if x.id != goal.id:
+			var c: Dictionary = m.duplicate(true)
+			var node = M.new()
+			node.mail = c
+			node.selected = goal.id
+			for a in musts:
+				node.act(a)
+			node.selected = x.id
+			node.act("addr")
+			node.free()
+			if M.check(c, goal.hold).is_empty():
+				_fail(kind, "missing: acting on another email wasn't caught")
 
 
 func _check_options(kind: String, opts: Array, answer: int, done_only := false) -> void:

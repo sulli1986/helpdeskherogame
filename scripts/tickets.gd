@@ -13,7 +13,7 @@ extends RefCounted
 ## New ticket types: add a _make_<kind>() and list it in KINDS. Keep answers technically right;
 ## the players are often real IT people.
 
-const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk"]
+const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk", "missing"]
 
 const CLIENTS := [
 	["Greenfield Wines", "greenfieldwines.com"],
@@ -30,6 +30,7 @@ const LAST := ["Nguyen", "Smith", "Patel", "Wilson", "Brown", "Taylor", "Chen", 
 
 var rng: RandomNumberGenerator
 var demo := {}  # demo.gd only: force a ticket's case, e.g. {"share_who": "none"}
+var now_mins := 12 * 60  # the shift clock (minutes after midnight) when desk.gd makes a ticket
 
 
 func _init(r: RandomNumberGenerator = null) -> void:
@@ -494,6 +495,177 @@ func _make_phish(c: Dictionary) -> Dictionary:
 		"hints": ["Open the Mail Console and find the email %s means in today's message trace: match the subject and the time (%s). Then read its headers." % [c.first, m.time],
 			hint2, hint3],
 		"explain": explain + (" Never reply to a suspected phish; verify by a known phone number." if kind == "phish" else ""),
+	}
+
+
+# ---------------------------------------------------------------- missing email (Day 31)
+## Done in Toolbox > Mail Console + Messages: the caller is waiting on an email from a supplier that
+## hasn't turned up. Find it in the message trace (or see that it isn't there) and read where it went:
+##   quar   quarantined as high-confidence spam: release it                         (Done)
+##   junk   delivered to Junk Email: tell them to mark it Not junk                    (Done)
+##   other  delivered to the Inbox: it's under Focused Inbox's Other tab               (Done)
+##   dmarc  refused (550 5.7.509): the sender's domain fails its own DMARC policy of reject;
+##          their IT has to fix SPF/DKIM before they resend                           (Hold)
+##   never  not in the trace at all: the sender's bounce shows they mistyped our domain (Hold)
+## Then tell the caller on the Messages tab: one "tell" is right (need), the rest are wrong.
+## An allow entry or a block on the sender is always wrong.
+const MISSING_CASES := ["quar", "junk", "other", "dmarc", "never"]
+const MISSING_DOCS := [["the signed quote", "Quote Q-%d for %s"], ["last month's invoice", "Invoice INV-%d for %s"],
+	["the delivery schedule", "Delivery schedule %d for %s"], ["the updated price list", "Price list %d for %s"]]
+const MISSING_TELL := {   # what you can tell the caller: [message, how it'd be wrong, their reply if it's wrong]
+	"quar": ["It was quarantined as spam. I've released it, so it's in your Inbox now.",
+		"it was quarantined and you'd released it", "Still nothing new in my Inbox."],
+	"junk": ["It was delivered to your Junk Email folder. Open it there and mark it Not junk.",
+		"it was in their Junk Email folder", "I've looked in Junk Email. It's not there."],
+	"other": ["It was delivered to your Inbox. Check the Other tab at the top (Focused Inbox), or search for it.",
+		"it was in their Inbox under Other", "I've checked Other. It's not there."],
+	"dmarc": ["We refused it: their domain fails its own DMARC check. Their IT needs to fix that, then resend it.",
+		"it failed the sender's DMARC check", "%s says her IT checked, and her emails are getting through to everyone else."],
+	"never": ["It never reached us: they mistyped our address. Ask them to resend it to %s.",
+		"it never reached us because the address was mistyped", "%s's checked: she sent it to the right address."],
+}
+
+
+func _make_missing(c: Dictionary) -> Dictionary:
+	var d: String = c.domain
+	var case: String = demo.get("missing_case", _pick(MISSING_CASES))
+	var hold: bool = case in ["dmarc", "never"]
+	var sup: Array = _pick(SUPPLIERS)
+	var sf: String = _pick(["Dana", "Grace", "Hannah", "Olivia", "Zoe", "Ruby"])  # the sender (the replies say "she")
+	var sl: String = _pick(LAST)
+	var sender := "%s %s" % [sf, sl]
+	var s_addr := "%s.%s@%s" % [sf.to_lower(), sl.to_lower(), sup[1]]
+	var doc: Array = _pick(MISSING_DOCS)
+	var subject: String = doc[1] % [rng.randi_range(1000, 9999), c.client]
+	var my_addr := "%s@%s" % [c.sam, d]
+	var label: String = d.get_slice(".", 0)
+	var cut := rng.randi_range(2, label.length() - 3)
+	var typo: String = "%s@%s.%s" % [c.sam, label.left(cut) + label.substr(cut + 1), d.get_slice(".", 1)]
+	var ip := "203.0.113.%d" % rng.randi_range(20, 220)  # documentation range
+	var bad_allow := "Added an allow entry for %s. Allow entries are a last resort that weaken filtering for everything from that domain, and it doesn't fix why this email went astray" % sup[1]
+	var bad_block := "Blocked mail from %s, the sender %s is waiting on" % [sup[0], c.first]
+	var goal := {"id": 1 if case != "never" else -1, "kind": "where", "case": case, "hold": hold, "release": case == "quar",
+		"blocks": {"addr": [-1, bad_block], "domain": [-1, bad_block], "url": [-1, bad_block]}, "allow": bad_allow,
+		"hold_why": "nothing will arrive until %s %s and resends it" % [sf, "fixes her domain's email setup" if case == "dmarc" else "uses the right address"]}
+	var m := {"id": 1, "from_name": sender, "from_addr": s_addr, "reply_to": "(none)", "subject": subject,
+		"auth": "SPF=pass  DKIM=pass (%s)  DMARC=pass" % sup[1], "links": "(none)", "url_host": "",
+		"attach": "%s.pdf (scanned clean)" % subject.get_slice(" ", 0), "note": "", "recips": [{"name": c.user, "folder": "Inbox"}]}
+	var hint2 := ""
+	var hint3 := ""
+	var explain := ""
+	match case:
+		"quar":
+			m.status = "Quarantined"
+			m.detail = "Spam filter verdict: high confidence spam (SCL 9). Your anti-spam policy quarantines it"
+			m.recips[0].folder = "Quarantine"
+			hint2 = "It's in the trace, QUARANTINED as high confidence spam, but SPF, DKIM and DMARC all pass for %s, the supplier %s is expecting it from." % [sup[1], c.first]
+			hint3 = "Release it from quarantine (no allow entry, no blocks), tell %s on the Messages tab that it's in their Inbox now, then press Done." % c.first
+			explain = "The filter quarantined a genuine email: auth passes for the supplier's own domain and %s is expecting it. Release that one email and tell them. An allow entry for the whole domain is a last resort, not a fix for one false positive: report it to Microsoft as not spam instead." % c.first
+		"junk":
+			m.status = "Delivered"
+			m.detail = "Spam filter verdict: spam (SCL 5). Delivered to the Junk Email folder"
+			m.recips[0].folder = "Junk"
+			hint2 = "It was delivered, but the spam filter scored it SCL 5 (spam), so it went to %s's Junk Email folder, not the Inbox." % c.first
+			hint3 = "Nothing to change in the console: tell %s on the Messages tab that it's in Junk Email and to mark it Not junk, then press Done." % c.first
+			explain = "Delivered to Junk Email (SCL 5 is spam). %s can open it there and mark it Not junk, which moves it to the Inbox (and can add the sender to their safe senders). No allow entry needed for one email." % c.first
+		"other":
+			m.status = "Delivered"
+			m.detail = "Spam filter verdict: not spam (SCL 1). Delivered to the Inbox"
+			hint2 = "The trace says it was delivered to the Inbox, not spam. If %s can't see it there, Focused Inbox has probably sorted it under the Other tab." % c.first
+			hint3 = "Nothing to change in the console: tell %s on the Messages tab to check the Other tab or search for it, then press Done." % c.first
+			explain = "It arrived: delivered to the Inbox, not spam. Outlook's Focused Inbox splits the Inbox into Focused and Other, and mail from a sender they don't often hear from often lands under Other. Point them there or at search; they can move it to Focused so the sender's next one lands there too."
+		"dmarc":
+			m.status = "Failed"
+			m.auth = "SPF=fail (sent from %s, not in %s's SPF record)  DKIM=none  DMARC=fail (p=reject)" % [ip, sup[1]]
+			m.detail = "550 5.7.509 Access denied, sending domain %s does not pass DMARC verification and has a DMARC policy of reject" % sup[1]
+			m.recips[0].folder = "Not delivered"
+			hint2 = "It FAILED: rejected with 550 5.7.509. It was sent from %s, which isn't in %s's SPF record, with no DKIM signature, so it fails DMARC, and their own DMARC policy says to reject mail that fails." % [ip, sup[1]]
+			hint3 = "Change nothing in the console. Tell %s on the Messages tab that it failed the sender's DMARC check and their IT must fix it before they resend, then press Hold." % c.first
+			explain = "Refused, and rightly: it came from a server that %s's SPF record doesn't list, with no DKIM signature, so it fails DMARC, and the sender's own published policy (p=reject) asks receivers to refuse it. Their IT needs to add whatever sent it to their SPF record or have it sign with DKIM for their own domain, then resend. Overriding their policy with an allow entry isn't the fix. Hold until it's resent." % sup[1]
+		"never":
+			hint2 = "Nothing from %s reached us today, so it was never delivered here. Her mail system will have sent her a bounce: ask %s to get it." % [sender, c.first]
+			hint3 = "The bounce shows it went to %s, not %s (a letter missing from the domain). Tell %s on the Messages tab to have it resent to the right address, then press Hold." % [typo, my_addr, c.first]
+			explain = "It never reached us, so there's nothing to find or release. The sender's bounce says it went to %s, a domain that doesn't exist, instead of %s. Have them resend it to the right address and hold until it arrives." % [typo, my_addr]
+	# The chat: ask for the sender's bounce, and tell the caller what happened (one telling is right)
+	var bounce := "%s says nothing bounced back." % sf
+	if case == "never":
+		bounce = "%s's forwarded it: \"Your message to %s couldn't be delivered. The domain %s couldn't be found.\"" % [sf, typo, typo.get_slice("@", 1)]
+	elif case == "dmarc":
+		bounce = "%s found one, she'd thought it was spam: \"Undeliverable... 550 5.7.509 Access denied, sending domain %s does not pass DMARC verification and has a DMARC policy of reject\"." % [sf, sup[1]]
+	var tells: Array = []
+	for k in MISSING_CASES:
+		var tl: Array = MISSING_TELL[k]
+		var q: String = tl[0] % my_addr if k == "never" else tl[0]
+		var right: bool = k == case
+		var reply: String
+		if right:
+			reply = {"quar": "Thanks, I'll keep an eye on my Inbox.", "junk": "Found it in Junk! I've marked it Not junk, thanks.",
+				"other": "Oh, it was under Other the whole time. Got it, thanks!", "dmarc": "OK, I'll pass that on to %s." % sf,
+				"never": "She's checked: she left a letter out. She'll resend it to the right address."}[k]
+		else:
+			reply = tl[2] % sf if "%s" in tl[2] else tl[2]
+		var a := {"q": q, "a": reply, "need": right, "tell": k}
+		if right:
+			a.missing = "You never told %s what happened to the email" % c.first
+		else:
+			a.wrong = "Told %s %s, but it wasn't so" % [c.first, tl[1]]
+		tells.append(a)
+	_shuffle(tells)
+	var asks: Array = [{"q": "Did %s get a bounce message back? Can you ask her to forward it?" % sf, "a": bounce, "need": case == "never",
+		"missing": "You never asked for the sender's bounce, so you didn't know why it never reached us"}]
+	asks.append_array(tells)
+	var chat := {"with": c.user, "about": "Chat with %s about the missing email: ask, or tell them what you found." % c.user,
+		"log": [{"me": false, "text": "Any luck finding %s's email? I really need %s today." % [sf, doc[0]]}], "asks": asks}
+	# Today's other mail to the caller (another person at the same supplier too, sometimes)
+	var pool: Array = [
+		{"from_name": "%s Office" % c.client, "from_addr": "office@%s" % d, "subject": "Team lunch Friday?",
+			"auth": "Internal (sent from your own organisation)"},
+		{"from_name": "Brightline Office", "from_addr": "orders@brightlineoffice.com", "subject": "Your order #%d has shipped" % rng.randi_range(20000, 99999),
+			"auth": "SPF=pass  DKIM=pass (brightlineoffice.com)  DMARC=pass"},
+		{"from_name": "%s Payroll" % c.client, "from_addr": "payroll@%s" % d, "subject": "Timesheets due by Friday",
+			"auth": "Internal (sent from your own organisation)"},
+		{"from_name": "%s Accounts" % sup[0], "from_addr": "accounts@%s" % sup[1], "subject": "Payment received, thank you",
+			"auth": "SPF=pass  DKIM=pass (%s)  DMARC=pass" % sup[1]},
+	]
+	_shuffle(pool)
+	var msgs: Array = [] if case == "never" else [m]
+	for i in rng.randi_range(2, 3):
+		var x: Dictionary = pool[i]
+		x.merge({"id": i + 2, "reply_to": "(none)", "links": "(none)", "url_host": "", "attach": "(none)", "note": "",
+			"status": "Delivered", "detail": ("Internal mail (SCL -1, not spam filtered)" if x.auth.begins_with("Internal") else "Spam filter verdict: not spam (SCL 1)") + ". Delivered to the Inbox",
+			"recips": [{"name": c.user, "folder": "Inbox"}]})
+		msgs.append(x)
+	var now: int = demo.get("now_mins", now_mins)  # everything in the trace happened before now
+	var mins: Array = []
+	while mins.size() < msgs.size() + 1:
+		var tm := rng.randi_range(maxi(7 * 60, now - 180), now - 10)
+		if not tm in mins:
+			mins.append(tm)
+	var sent_at: int = mins.pop_back()  # when the sender says she sent it (the never case has no message for it)
+	for x in msgs:
+		x.mins = sent_at if x.id == 1 else mins.pop_back()
+	msgs.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return x.mins > y.mins)  # newest first, like a message trace
+	for x in msgs:
+		x.time = _clock(x.mins)
+		x.erase("mins")
+	var said := _clock(sent_at)
+	return {
+		"priority": 3,
+		"subject": "Still waiting on an email from %s" % sup[0],
+		"body": "%s is on the phone: \"%s from %s says she emailed me %s at %s, but it's not in my inbox. Can you find it?\"" % [c.user, sender, sup[0], doc[0], said],
+		"info_title": "Call notes",
+		"info": "Waiting on:  \"%s\"\nFrom:        %s, %s\nSent:        about %s today (so they say)\nTo:          %s\nLook it up:  Mail Console tab (message trace)\nTell them:   Messages tab" % [subject, sender, sup[0], said, my_addr],
+		"mail": {"reporter": c.user, "msgs": msgs, "done": [], "goal": goal},
+		"chat": chat,
+		"question": "Trace it in the Mail Console (T), tell %s what happened on the Messages tab (C), then close it" % c.first,
+		"options": [
+			"Done: %s has the email now" % c.first,
+			"Hold: waiting on the sender to fix it and resend",
+		],
+		"answer": 1 if hold else 0,
+		"hints": ["Open the Mail Console and look for %s's email in today's message trace (about %s). If it's there, open it and read its status and detail." % [sender, said],
+			hint2, hint3],
+		"explain": explain,
 	}
 
 
@@ -2247,6 +2419,13 @@ func _shuffle(a: Array) -> void:
 
 
 # ---------------------------------------------------------------- helpers
+## Minutes after midnight as the shift clock shows them: 9:05am, 12:40pm.
+static func _clock(mins: int) -> String:
+	@warning_ignore("integer_division")
+	var h: int = mins / 60
+	return "%d:%02d%s" % [(h - 1) % 12 + 1, mins % 60, "am" if h < 12 else "pm"]
+
+
 func _pick(a: Array):
 	return a[rng.randi() % a.size()]
 

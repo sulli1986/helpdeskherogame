@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 31 — 2026-12-09
+- Where's my email? Trace it yourself: a new Mail Console ticket where a caller is still waiting on an email a supplier swears they sent
+- Read its status in the message trace: quarantined (release it), delivered to Junk Email, delivered to the Inbox but hiding under Focused Inbox's Other tab, or refused because it fails the sender's own DMARC check and their policy says reject. Not in the trace at all? Ask for the sender's bounce message
+- Tell the caller what you found on the Messages tab (tell them the wrong thing and it counts against you), then press Done if they have it now, or Hold if it's waiting on the sender to fix things and resend. Allowing or blocking the supplier's domain is never the fix
+
 ## Day 30 — 2026-12-08
 - One outage, many callers: when a client's internet goes down, the rest of the office rings about it too. Ask each caller on the Messages tab where they're working
 - In the office? It's the same fault: link their ticket to the open outage instead of working it twice. Linked tickets leave your queue and pay out when you fix the outage, but pay nothing if it escalates or breaches its SLA

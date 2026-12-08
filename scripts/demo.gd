@@ -57,26 +57,10 @@ func start(m: Node) -> void:
 	_timeline = [
 		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
 		[0.0, _start_shift],
-		[0.3, _ring_metoo.bind(false)],   # Day 30: a colleague in the office rings about the outage
-		[2.4, desk.answer_call],
-		[3.2, func() -> void: desk.open_ticket(desk.queue[-1])],
-		[4.6, desk.show_tab.bind("msgs")],
-		[5.0, func() -> void: desk._msgs.ask(0)],
-		[7.6, desk.show_tab.bind("ticket")],
-		[8.2, _pick_link.bind(true)],
-		[9.0, _ring_metoo.bind(true)],    # one working from home: their own internet
-		[10.6, desk.answer_call],
-		[11.2, func() -> void: desk.open_ticket(desk.queue[-1])],
-		[12.4, desk.show_tab.bind("msgs")],
-		[12.8, func() -> void: desk._msgs.ask(0)],
-		[15.4, desk.show_tab.bind("ticket")],
-		[16.0, _pick_link.bind(false)],
-		[17.8, func() -> void:  # back to the outage, now fixed on the Network Map: prove it from the PC
-			desk._advance_step(desk.queue[0])
-			desk.open_ticket(desk.queue[0])],
-		[18.2, func() -> void:
+		[1.2, func() -> void:  # Day 31: trace the first missing email (Junk Email)
 			_auto = true
-			_step_t = 0.3],
+			_step_t = 0.4],
+		[7.0, _queue_missing.bind("dmarc")],  # the next one waits in the queue: refused by DMARC
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
@@ -84,22 +68,27 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 30: one outage, many callers. The office's internet outage is open at its Fix step;
-	# a colleague in the office rings and is linked to it, one at home is talked through their own
-	# router, then (fixed off screen) proving the fix closes the linked ticket with it.
-	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the outage's callers
-	desk.calls_on = false    # only the calls rung below
-	desk.gen_demo = {"net_fault": "dns"}
-	desk.first_kind = "network"
+	# Day 31: where's my email? Two callers waiting on a supplier's email: one went to Junk Email
+	# (tell them, Done), the other was refused by the sender's own DMARC policy (tell them, Hold).
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the missing emails
+	desk.calls_on = false
+	desk.gen_demo = {"missing_case": "junk", "now_mins": 615}  # 10:15am, the clock set below
+	desk.first_kind = "missing"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
 	desk.elapsed = 150.0  # late morning
 	desk.solved = 3
 	desk.correct = 3
 	desk.cash = 760
-	var t: Dictionary = desk.current  # already diagnosed: the office is still down while it's fixed
-	desk._advance_step(t)
-	desk._show_ticket(t)
+
+
+## Day 31: another missing-email ticket arrives in the queue, with its case forced.
+func _queue_missing(case: String) -> void:
+	desk.gen.demo["missing_case"] = case
+	var t: Dictionary = desk.gen.make("missing")
+	t.id = desk._next_id
+	desk._next_id += 1
+	desk._queue(t)
 
 
 ## Day 30: a colleague of the outage's caller rings about it (home: working from home today).
@@ -395,6 +384,9 @@ func _plan_bench(t: Dictionary) -> void:
 func _plan_mail(t: Dictionary) -> void:
 	var mc: Node = desk._mail
 	var goal: Dictionary = t.mail.goal
+	if goal.kind == "where":
+		_plan_missing(t)
+		return
 	_plan = [
 		[desk.show_tab.bind("mail"), 1.8],                # the message trace: which one did they mean?
 		[mc.select.bind(goal.id), 0.1],
@@ -409,6 +401,25 @@ func _plan_mail(t: Dictionary) -> void:
 			_plan.append([mc.act.bind(k), 1.0])
 	_plan.append([_scroll_to_end, 1.4])
 	_plan.append([desk.answer.bind(1 if goal.kind == "hold" else 0), RESULT_TIME + 1.0])
+
+
+## Day 31: a missing email: find it in the trace and read its status, release it if it's quarantined,
+## tell the caller what happened on the Messages tab, then Done (they have it) or Hold (the sender's fix).
+func _plan_missing(t: Dictionary) -> void:
+	var mc: Node = desk._mail
+	var msgs: Node = desk._msgs
+	var goal: Dictionary = t.mail.goal
+	_plan = [[desk.show_tab.bind("mail"), 1.0]]
+	if goal.id > 0:
+		_plan.append_array([[mc.select.bind(goal.id), 0.1], [func() -> void: _scroll_to(mc.headers), 2.6]])
+	if goal.release:
+		_plan.append([mc.act.bind("release"), 1.2])
+	_plan.append([desk.show_tab.bind("msgs"), 0.6])
+	for i in t.chat.asks.size():
+		if t.chat.asks[i].need:
+			_plan.append([msgs.ask.bind(i), _messages_wait() - 1.0])
+	_plan.append([desk.show_tab.bind("ticket"), 0.2])
+	_plan.append([desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + 0.8])
 
 
 ## Day 13: Network Map: the print server can't reach the printer, FW01's leases show it got a new

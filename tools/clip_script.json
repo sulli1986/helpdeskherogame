@@ -1,20 +1,20 @@
 {
- "day": 30,
+ "day": 31,
  "lines": [
   {
-   "text": "New today: when the internet's down, the whole office calls."
+   "text": "New today: where's my email? Trace it yourself."
   },
   {
-   "text": "Ask where they are. In the office? Link them to the outage.",
-   "at": 4.6
+   "text": "Junk Email? Quarantine? Read its status in the message trace.",
+   "at": 2.4
   },
   {
-   "text": "Working from home? That's their own internet, not yours.",
-   "at": 11.2
+   "text": "Then tell the caller what you found.",
+   "at": 6.6
   },
   {
-   "text": "Fix the outage, and every linked ticket closes with it.",
-   "at": 18.0
+   "text": "Refused by the sender's own DMARC policy? That's their fix. Hold it.",
+   "at": 15.5
   }
  ]
 }

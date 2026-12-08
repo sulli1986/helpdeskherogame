@@ -5,6 +5,7 @@ extends VBoxContainer
 ## (ask.need) are judged by check() when the ticket is closed on the Ticket tab.
 ## chat = {with, about, log: [{me: bool, text}], asks: [{q, a, need, missing, asked, heard}], typing: bool}
 ##   need = the right outcome depends on this answer; missing = the problem shown if it wasn't asked
+##   wrong = (optional) the problem shown if it WAS asked: telling the caller something that isn't so
 
 signal changed
 
@@ -68,6 +69,8 @@ static func check(c: Dictionary) -> Array:
 	for a in c.get("asks", []):
 		if a.get("need", false) and not a.get("heard", false):
 			out.append(a.missing)
+		if a.has("wrong") and a.get("asked", false):  # Day 31: told them something that wasn't so
+			out.append(a.wrong)
 	return out
 
 

@@ -10,13 +10,17 @@ extends VBoxContainer
 ## goal = {id, kind ("phish" / "legit" / "hold"), release: bool, hold_why,
 ##         blocks: {addr|domain|url: [need, why]}}  need: 1 must block, 0 either way, -1 mustn't
 ## act = "purge" (soft delete every copy that's in a mailbox), "release" (quarantine to Inbox),
-##       "addr", "domain" or "url" (add to the block list)
+##       "addr", "domain" or "url" (add to the block list), "allow" (an allow entry for the sender's domain)
+## Day 31: a missing-email ticket has goal.kind "where" (see Tickets._make_missing): msgs carry a trace
+## status + detail, goal.case says where it went, goal.hold whether it's waiting on the sender,
+## goal.allow is why an allow entry is wrong, and goal.id is -1 when it never reached us at all.
 
 signal changed
 
 const UI := preload("res://scripts/ui.gd")
 const ACT_DONE := {"purge": "Deleted", "release": "Released", "addr": "Blocked the sender address of",
-	"domain": "Blocked the sender domain of", "url": "Blocked the link in"}
+	"domain": "Blocked the sender domain of", "url": "Blocked the link in",
+	"allow": "Added an allow entry for the sender domain of"}
 
 var mail: Dictionary = {}
 var selected := -1        # id of the open message
@@ -97,9 +101,12 @@ static func check(m: Dictionary, held: bool) -> Array:
 	for d in m.done:
 		if d.id != goal.id:
 			var o := _msg_in(m.msgs, d.id)
-			out.append("%s the \"%s\" email from %s too. That's not the one they reported" % [ACT_DONE[d.act], o.subject, o.from_name])
+			out.append("%s the \"%s\" email from %s too. That's not the one they %s" % [ACT_DONE[d.act], o.subject, o.from_name,
+				"are waiting for" if goal.kind == "where" else "reported"])
 			continue
 		acts.append(d.act)
+	if goal.kind == "where":
+		return out + _check_where(m, goal, acts, held)
 	if goal.kind == "hold":
 		if not acts.is_empty():
 			out.push_front("Acted on it before it was verified: %s" % goal.hold_why)
@@ -127,6 +134,27 @@ static func check(m: Dictionary, held: bool) -> Array:
 			out.append(b[1])
 		elif b[0] == -1 and k in acts:
 			out.append(b[1])
+	return out
+
+
+## Day 31: a missing email. Release it if it's quarantined; nothing else in the console helps, and
+## it's Done when they have it now, Hold when it's waiting on the sender.
+static func _check_where(m: Dictionary, goal: Dictionary, acts: Array, held: bool) -> Array:
+	var out: Array = []
+	var who: String = m.reporter.get_slice(" ", 0)
+	if held and not goal.hold:
+		out.append("Held it, but nothing's waiting on the sender: %s can have it now" % who)
+	elif goal.hold and not held:
+		out.append("Marked it done, but %s still hasn't got it: %s" % [who, goal.hold_why])
+	if "purge" in acts:
+		out.append("Deleted the email %s is waiting for" % who)
+	if goal.release and not "release" in acts:
+		out.append("It's still in quarantine: release it so they get it")
+	if "allow" in acts:
+		out.append(goal.allow)
+	for k in ["addr", "domain", "url"]:
+		if k in acts:
+			out.append(goal.blocks[k][1])
 	return out
 
 
@@ -161,9 +189,13 @@ func _refresh() -> void:
 	if mail.is_empty():
 		return
 	UI.label(_body, "Message trace: mail to %s today (pick one to open it)" % mail.reporter, 13, UI.MUTED)
+	if mail.goal.kind == "where":
+		UI.wrap(UI.label(_body, "Not listed? Then nothing from that sender reached us today.", 13, UI.MUTED))
 	for x in mail.msgs:
 		var where := ""
-		if x.recips.any(func(r: Dictionary) -> bool: return r.folder == "Quarantine"):
+		if x.has("status"):  # Day 31: the trace's delivery status
+			where = "   [%s]" % x.status.to_upper()
+		elif x.recips.any(func(r: Dictionary) -> bool: return r.folder == "Quarantine"):
 			where = "   [QUARANTINED]"
 		elif x.recips.all(func(r: Dictionary) -> bool: return r.folder == "Deleted"):
 			where = "   [DELETED]"
@@ -185,6 +217,9 @@ func _refresh() -> void:
 	]
 	if m.note != "":
 		lines.append("Note:       %s" % m.note)
+	if m.has("status"):
+		lines.append("Status:     %s" % m.status)
+		lines.append("Detail:     %s" % m.detail)
 	lines.append("")
 	lines.append("Sent to %d %s (where each copy is now):" % [m.recips.size(), "person" if m.recips.size() == 1 else "people"])
 	for r in m.recips:
@@ -202,6 +237,8 @@ func _refresh() -> void:
 	_act_button(flow, m, "addr", "Block address %s" % m.from_addr)
 	_act_button(flow, m, "domain", "Block domain %s" % domain_of(m.from_addr))
 	_act_button(flow, m, "url", "Block link %s" % m.url_host if m.url_host != "" else "No link to block")
+	if mail.goal.kind == "where":
+		_act_button(flow, m, "allow", "Allow domain %s" % domain_of(m.from_addr))
 	var blocked: Array = []
 	for d in mail.done:
 		var x := _msg(d.id)
@@ -212,12 +249,14 @@ func _refresh() -> void:
 				blocked.append(domain_of(x.from_addr))
 			"url":
 				blocked.append(x.url_host)
-	UI.wrap(UI.label(_body, "Block list: %s" % (", ".join(blocked) if not blocked.is_empty() else "nothing added today"), 13, UI.MUTED))
+			"allow":
+				blocked.append("allowed: " + domain_of(x.from_addr))
+	UI.wrap(UI.label(_body, "Block and allow list: %s" % (", ".join(blocked) if not blocked.is_empty() else "nothing added today"), 13, UI.MUTED))
 
 
 func _act_button(parent: Control, m: Dictionary, what: String, text: String) -> void:
 	var done := _did(mail, m.id, what)
-	_button(parent, ("%s  ✓" % ACT_DONE[what] if what in ["purge", "release"] else "Blocked  ✓") if done else text,
+	_button(parent, ("%s  ✓" % ACT_DONE[what] if what in ["purge", "release"] else ("Allowed  ✓" if what == "allow" else "Blocked  ✓")) if done else text,
 		act.bind(what), _enabled and can(m, what))
 
 
