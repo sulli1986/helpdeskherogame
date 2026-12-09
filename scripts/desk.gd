@@ -582,6 +582,7 @@ func _put_on_hold(t: Dictionary) -> void:
 func _return_from_hold(w: Dictionary) -> void:
 	waiting.erase(w)
 	_update_hold_label()
+	gen.now_mins = int((START_HOUR + (END_HOUR - START_HOUR) * clampf(elapsed / SHIFT_SECONDS, 0.0, 1.0)) * 60.0)  # Day 32: the resent email's trace time
 	var t: Dictionary = gen.follow_up(w.t)
 	if t.is_empty():
 		return

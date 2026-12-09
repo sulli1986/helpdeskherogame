@@ -57,10 +57,11 @@ func start(m: Node) -> void:
 	_timeline = [
 		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
 		[0.0, _start_shift],
-		[1.2, func() -> void:  # Day 31: trace the first missing email (Junk Email)
+		[1.2, func() -> void:  # Day 32: trace the missing email (refused by the sender's DMARC policy), hold it
+			desk.gen.demo.erase("now_mins")  # from here the trace follows the shift clock
 			_auto = true
 			_step_t = 0.4],
-		[7.0, _queue_missing.bind("dmarc")],  # the next one waits in the queue: refused by DMARC
+		[11.5, func() -> void: desk.elapsed = 190.0],  # while it's on hold, the morning moves on (about 10:50): the resend is traced just before
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
@@ -68,11 +69,13 @@ func start(m: Node) -> void:
 func _start_shift() -> void:
 	main.title.visible = false
 	main.summary.visible = false
-	# Day 31: where's my email? Two callers waiting on a supplier's email: one went to Junk Email
-	# (tell them, Done), the other was refused by the sender's own DMARC policy (tell them, Hold).
-	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the missing emails
+	# Day 32: the missing email comes back from hold. Refused by the sender's own DMARC policy (tell
+	# them, Hold); her IT sets up DKIM and she resends it, which passes DMARC but lands in quarantine
+	# (release it, tell them, Done). Day 31's clip traced one to Junk Email ("missing_case": "junk").
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the missing email
 	desk.calls_on = false
-	desk.gen_demo = {"missing_case": "junk", "now_mins": 615}  # 10:15am, the clock set below
+	desk.follow_scale = 40.0  # back from hold in a couple of seconds
+	desk.gen_demo = {"missing_case": "dmarc", "missing_back": "quar", "missing_fix": "dkim", "now_mins": 615}  # 10:15am, the clock set below
 	desk.first_kind = "missing"
 	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
 	desk.start(SEED)
@@ -419,7 +422,7 @@ func _plan_missing(t: Dictionary) -> void:
 		if t.chat.asks[i].need:
 			_plan.append([msgs.ask.bind(i), _messages_wait() - 1.0])
 	_plan.append([desk.show_tab.bind("ticket"), 0.2])
-	_plan.append([desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + 0.8])
+	_plan.append([desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + (4.0 if t.get("follow", false) else 0.8)])  # Day 32: the resend is the clip's last ticket
 
 
 ## Day 13: Network Map: the print server can't reach the printer, FW01's leases show it got a new

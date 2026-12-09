@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 32 — 2026-12-10
+- The resend comes back: a missing email you rightly held now returns to your queue once the supplier says she's sent it again
+- Trace it again in the Mail Console and open the newest copy, not the one refused earlier. Her IT's fix may pass DMARC now, but that only proves who sent it: the resend can still land in Junk Email, in quarantine (release it), or under the Other tab
+- Refused again? DKIM can pass for her email service's own domain and still fail DMARC, because it doesn't match her address. Tell the caller, hold once more, and the next resend gets through
+
 ## Day 31 — 2026-12-09
 - Where's my email? Trace it yourself: a new Mail Console ticket where a caller is still waiting on an email a supplier swears they sent
 - Read its status in the message trace: quarantined (release it), delivered to Junk Email, delivered to the Inbox but hiding under Focused Inbox's Other tab, or refused because it fails the sender's own DMARC check and their policy says reject. Not in the trace at all? Ask for the sender's bounce message

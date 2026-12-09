@@ -14,6 +14,8 @@ extends VBoxContainer
 ## Day 31: a missing-email ticket has goal.kind "where" (see Tickets._make_missing): msgs carry a trace
 ## status + detail, goal.case says where it went, goal.hold whether it's waiting on the sender,
 ## goal.allow is why an allow entry is wrong, and goal.id is -1 when it never reached us at all.
+## Day 32: back from hold (Tickets._follow_missing) the resent copy is goal.id; an earlier refused copy
+## of the same email carries same: true, and acting on it counts as acting on the email itself.
 
 signal changed
 
@@ -101,6 +103,9 @@ static func check(m: Dictionary, held: bool) -> Array:
 	for d in m.done:
 		if d.id != goal.id:
 			var o := _msg_in(m.msgs, d.id)
+			if o.get("same", false):  # Day 32: an earlier refused copy of the same email counts as this one
+				acts.append(d.act)
+				continue
 			out.append("%s the \"%s\" email from %s too. That's not the one they %s" % [ACT_DONE[d.act], o.subject, o.from_name,
 				"are waiting for" if goal.kind == "where" else "reported"])
 			continue

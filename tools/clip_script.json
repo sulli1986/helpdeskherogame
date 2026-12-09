@@ -1,20 +1,20 @@
 {
- "day": 31,
+ "day": 32,
  "lines": [
   {
-   "text": "New today: where's my email? Trace it yourself."
+   "text": "New today: the resent email comes back to your queue."
   },
   {
-   "text": "Junk Email? Quarantine? Read its status in the message trace.",
+   "text": "Refused by the sender's own DMARC policy? Tell the caller and hold it.",
    "at": 2.4
   },
   {
-   "text": "Then tell the caller what you found.",
-   "at": 6.6
+   "text": "Once she resends, trace it again and open the newest copy.",
+   "at": 13.0
   },
   {
-   "text": "Refused by the sender's own DMARC policy? That's their fix. Hold it.",
-   "at": 15.5
+   "text": "It passes DMARC now, but landed in quarantine. Release it and tell them.",
+   "at": 19.0
   }
  ]
 }

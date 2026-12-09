@@ -819,7 +819,7 @@ func _check_missing(kind: String, t: Dictionary) -> void:
 	var Msg = load("res://scripts/messages.gd")
 	var m: Dictionary = t.mail
 	var goal: Dictionary = m.goal
-	if t.options.size() != 2 or t.answer != (1 if goal.hold else 0) or goal.hold != (goal.case in ["dmarc", "never"]):
+	if t.options.size() != 2 or t.answer != (1 if goal.hold else 0) or goal.hold != (goal.case in ["dmarc", "never", "still"]):
 		_fail(kind, "missing: options must be Done / Hold, answer matching the case")
 	var target: Dictionary = M._msg_in(m.msgs, goal.id)
 	if (goal.case == "never") != target.is_empty():
@@ -831,9 +831,9 @@ func _check_missing(kind: String, t: Dictionary) -> void:
 		_fail(kind, "missing: never-arrived goal points at a message")
 	var subjects := {}
 	for x in m.msgs:
-		if subjects.has(x.subject) or not x.has("status") or not x.has("detail"):
+		if (subjects.has(x.subject) and not x.get("same", false) and not subjects[x.subject]) or not x.has("status") or not x.has("detail"):
 			_fail(kind, "missing: duplicate subject or no trace status")
-		subjects[x.subject] = true
+		subjects[x.subject] = subjects.get(x.subject, false) or x.get("same", false)  # Day 32: a resent email shares its subject with the refused copy
 	if goal.release != (goal.case == "quar"):
 		_fail(kind, "missing: release goal doesn't match the case")
 	var tells := 0
@@ -880,7 +880,7 @@ func _check_missing(kind: String, t: Dictionary) -> void:
 	if goal.release and run.call([], goal.hold, need).is_empty():
 		_fail(kind, "missing: leaving it in quarantine wasn't caught")
 	if not target.is_empty():
-		for k in ["allow", "addr", "domain"] + (["purge"] if goal.case in ["junk", "other"] else []):
+		for k in ["allow", "addr", "domain"] + (["purge"] if goal.case in ["junk", "other", "inbox"] else []):
 			if run.call(musts + [k], goal.hold, need).is_empty():
 				_fail(kind, "missing: doing %s wasn't caught" % k)
 	for x in m.msgs:  # acting on another email is always wrong (after doing the right thing)

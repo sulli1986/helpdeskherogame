@@ -649,7 +649,7 @@ func _make_missing(c: Dictionary) -> Dictionary:
 		x.time = _clock(x.mins)
 		x.erase("mins")
 	var said := _clock(sent_at)
-	return {
+	var t := {
 		"priority": 3,
 		"subject": "Still waiting on an email from %s" % sup[0],
 		"body": "%s is on the phone: \"%s from %s says she emailed me %s at %s, but it's not in my inbox. Can you find it?\"" % [c.user, sender, sup[0], doc[0], said],
@@ -667,6 +667,188 @@ func _make_missing(c: Dictionary) -> Dictionary:
 			hint2, hint3],
 		"explain": explain,
 	}
+	if hold:  # Day 32: the sender fixes it and resends, and it comes back to check it arrived
+		t.fu = {"kind": "missing", "c": c.duplicate(), "mail": t.mail.duplicate(true), "case": case, "sup": sup.duplicate(),
+			"sf": sf, "sender": sender, "s_addr": s_addr, "doc": doc[0], "subject": subject, "my_addr": my_addr, "ip": ip, "after": now,
+			"waiting": "%s to %s and resend it" % [sf, "get her IT to fix her domain's email setup" if case == "dmarc" else "use the right address"]}
+	return t
+
+
+## Back from hold (Day 32): the sender says she's resent it, and the caller still can't see it. Trace it
+## again: the resent copy is the newest entry from her. An earlier refused copy stays in the trace (marked
+## "same": acting on it counts as acting on this email, see Mail._check_where). Where the resend went:
+##   inbox  delivered to the Inbox, not spam: under Focused Inbox's Other tab, or search      (Done)
+##   junk   delivered, but to Junk Email                                                     (Done)
+##   quar   quarantined as high confidence spam: passing DMARC proves who sent it, not that
+##          it isn't spam, so release it                                                    (Done)
+##   still  (after a DMARC refusal, and only once) refused again with 550 5.7.509: their fix
+##          isn't done (sometimes DKIM now passes, but for their email service's domain, which
+##          doesn't align with the From domain, so DMARC still fails)                       (Hold, comes back)
+## After a DMARC refusal her IT fixed it one of two ways: SPF now lists the server that sent it, or
+## the mail is DKIM-signed for her own domain (SPF still fails, but DMARC only needs one aligned pass).
+const RESENT_CASES := ["inbox", "junk", "quar", "still"]
+const RESENT_TELL := {   # [message, how it'd be wrong, their reply if it's wrong]
+	"inbox": ["It's arrived: it was delivered to your Inbox at %s, not as spam. Check the Other tab at the top, or search for it.",
+		"it had been delivered to their Inbox", "I've checked the Inbox, the Other tab and search. It's not there."],
+	"junk": ["It arrived, but it went to your Junk Email folder. Open it there and mark it Not junk.",
+		"it was in their Junk Email folder", "I've looked in Junk Email. It's not there."],
+	"quar": ["It was quarantined as spam. I've released it, so it's in your Inbox now.",
+		"it was quarantined and you'd released it", "Still nothing new in my Inbox."],
+	"still": ["We refused it again: her domain still fails its DMARC check. Her IT needs to finish the fix, then resend it.",
+		"it had been refused again", "%s says it went through without a bounce this time."],
+	"notyet": ["Nothing from her has reached us yet. Ask her to check she sent it to %s.",
+		"nothing had reached us", "She's sure: she sent it to %s this time, and nothing bounced."],
+}
+const ESP_DOMAIN := "mailout-service.example"  # the bulk email service a supplier signs with (fictional)
+
+
+func _follow_missing(f: Dictionary) -> Dictionary:
+	var c: Dictionary = f.c
+	var sup: Array = f.sup
+	var sf: String = f.sf
+	var was_dmarc: bool = f.case == "dmarc"
+	var cases: Array = RESENT_CASES.duplicate() if was_dmarc and not f.get("again", false) else ["inbox", "junk", "quar"]
+	var case: String = demo.get("missing_back", _pick(cases))
+	if not case in cases:
+		case = "inbox"
+	var how: String = demo.get("missing_fix", _pick(["spf", "dkim"]))  # how her IT fixed it (DMARC only)
+	if f.get("esp", false):  # last time her email service signed with its own domain: now it signs with hers
+		how = "dkim"
+	var unaligned: bool = case == "still" and rng.randf() < 0.5
+	var mail: Dictionary = f.mail.duplicate(true)
+	mail.done = []
+	var next_id := 9
+	for x in mail.msgs:
+		next_id = maxi(next_id, int(x.id) + 1)
+		if x.id == mail.goal.id:
+			x.same = true  # the earlier refused copy: same email, same sender
+	var now: int = demo.get("now_mins", now_mins)
+	var at: int = mini(maxi(now, int(f.get("after", now)) + 20) - rng.randi_range(3, 12), 17 * 60 - 1)
+	var when := _clock(at)
+	var fail_auth := "SPF=fail (sent from %s, not in %s's SPF record)" % [f.ip, sup[1]]
+	var m := {"id": next_id, "from_name": f.sender, "from_addr": f.s_addr, "reply_to": "(none)", "subject": f.subject,
+		"auth": "SPF=pass  DKIM=pass (%s)  DMARC=pass" % sup[1], "links": "(none)", "url_host": "",
+		"attach": "%s.pdf (scanned clean)" % f.subject.get_slice(" ", 0), "note": "", "time": when,
+		"recips": [{"name": c.user, "folder": "Inbox"}]}
+	if was_dmarc:
+		if case == "still":
+			m.auth = fail_auth + ("  DKIM=pass (%s)  DMARC=fail (p=reject)" % ESP_DOMAIN if unaligned else "  DKIM=none  DMARC=fail (p=reject)")
+		elif how == "spf":
+			m.auth = "SPF=pass  DKIM=none  DMARC=pass"
+		else:
+			m.auth = fail_auth + "  DKIM=pass (%s)  DMARC=pass" % sup[1]
+	match case:
+		"inbox":
+			m.status = "Delivered"
+			m.detail = "Spam filter verdict: not spam (SCL 1). Delivered to the Inbox"
+		"junk":
+			m.status = "Delivered"
+			m.detail = "Spam filter verdict: spam (SCL 5). Delivered to the Junk Email folder"
+			m.recips[0].folder = "Junk"
+		"quar":
+			m.status = "Quarantined"
+			m.detail = "Spam filter verdict: high confidence spam (SCL 9). Your anti-spam policy quarantines it"
+			m.recips[0].folder = "Quarantine"
+		"still":
+			m.status = "Failed"
+			m.detail = "550 5.7.509 Access denied, sending domain %s does not pass DMARC verification and has a DMARC policy of reject" % sup[1]
+			m.recips[0].folder = "Not delivered"
+	mail.msgs.push_front(m)  # newest first: it's the latest thing in the trace
+	var hold: bool = case == "still"
+	mail.goal = {"id": m.id, "kind": "where", "case": case, "hold": hold, "release": case == "quar",
+		"blocks": mail.goal.blocks, "allow": mail.goal.allow,
+		"hold_why": "nothing will arrive until %s's IT finishes fixing her domain's email setup and she resends it" % sf}
+	# Why it passes (or still doesn't) after her fix
+	var auth_why := ""
+	if was_dmarc:
+		if case == "still":
+			auth_why = ("DKIM passes now, but the signature is for %s, her email service's own domain, not %s. DMARC only counts SPF or DKIM that matches the From domain, so it still fails, and her policy still says reject." % [ESP_DOMAIN, sup[1]]
+				if unaligned else "Nothing's changed: it was sent from %s again, still not in %s's SPF record, with no DKIM signature, so it fails DMARC and her policy still says reject." % [f.ip, sup[1]])
+		elif how == "spf":
+			auth_why = "Her IT added the server that sends it to %s's SPF record, and it sends with her own domain as the return address, so SPF passes for her domain and DMARC passes." % sup[1]
+		else:
+			auth_why = "SPF still fails, but it's now DKIM-signed for %s, her own domain, and DMARC only needs one of SPF or DKIM to pass for the From domain. So DMARC passes." % sup[1]
+	var where_why: String = {
+		"inbox": "It was delivered to the Inbox and isn't spam, so if %s can't see it, Focused Inbox has put it under Other (or search finds it)." % c.first,
+		"junk": "It was delivered, but the filter scored it SCL 5 (spam), so it's in %s's Junk Email folder. They can mark it Not junk." % c.first,
+		"quar": "It was quarantined as high confidence spam. Passing DMARC proves who sent it, not that it isn't spam, so this is a false positive: release that one email.",
+		"still": "So it was refused again, and only %s's IT can fix that. Tell %s, and hold until it's resent." % [sf, c.first],
+	}[case]
+	var todo: String = {
+		"inbox": "Nothing to change in the console: tell %s on the Messages tab it's in the Inbox (Other tab, or search), then press Done." % c.first,
+		"junk": "Nothing to change in the console: tell %s on the Messages tab it's in Junk Email and to mark it Not junk, then press Done." % c.first,
+		"quar": "Release it from quarantine (no allow entry, no blocks), tell %s on the Messages tab it's in the Inbox now, then press Done." % c.first,
+		"still": "Change nothing in the console. Tell %s on the Messages tab it was refused again and her IT must finish the fix, then press Hold." % c.first,
+	}[case]
+	# The chat: what changed (optional context), then tell them (one telling is right)
+	var changed := "She's resent it to %s, the right address this time." % f.my_addr
+	if was_dmarc:
+		if case == "still":
+			changed = ("She says her IT turned on DKIM signing in their email service." if unaligned
+				else "She says her IT are \"working on it\", but she needed to send it today.")
+		else:
+			changed = ("She says her IT added their email service to the domain's SPF record." if how == "spf"
+				else "She says her IT set up DKIM signing for their domain.")
+	var tells: Array = []
+	for k in ["inbox", "junk", "quar", "still" if was_dmarc else "notyet"]:
+		var tl: Array = RESENT_TELL[k]
+		var q: String = tl[0]
+		if k == "inbox":
+			q = tl[0] % when
+		elif k == "notyet":
+			q = tl[0] % f.my_addr
+		var right: bool = k == case
+		var reply: String
+		if right:
+			reply = {"inbox": "Oh, it was under Other. Got it, thanks!", "junk": "Found it in Junk! I've marked it Not junk, thanks.",
+				"quar": "It's there now, thanks!", "still": "Oh no. OK, I'll tell %s." % sf}[k]
+		elif k == "still":
+			reply = tl[2] % sf
+		elif k == "notyet":
+			reply = tl[2] % f.my_addr
+		else:
+			reply = tl[2]
+		var a := {"q": q, "a": reply, "need": right, "tell": k}
+		if right:
+			a.missing = "You never told %s what happened to the resent email" % c.first
+		else:
+			a.wrong = "Told %s %s, but it wasn't so" % [c.first, tl[1]]
+		tells.append(a)
+	_shuffle(tells)
+	var asks: Array = [{"q": "Did %s change anything before she resent it?" % sf, "a": changed, "need": false}]
+	asks.append_array(tells)
+	var chat := {"with": c.user, "about": "Chat with %s about the resent email: ask, or tell them what you found." % c.user,
+		"log": [{"me": false, "text": "%s says she's resent it, but I still can't see it. Has it come through?" % sf}], "asks": asks}
+	var before := ""
+	if was_dmarc:
+		before = "There are %d entries from %s now: the refused one%s from earlier, and the newest at %s. Open the newest." % [
+			mail.msgs.filter(func(x: Dictionary) -> bool: return x.from_addr == f.s_addr).size(), sf, "s" if f.get("again", false) else "", when]
+	else:
+		before = "Her first one never reached us. Look for the new one from %s, at about %s." % [f.sender, when]
+	var out := {
+		"priority": 3,
+		"subject": "Still waiting on an email from %s (resent)" % sup[0],
+		"body": "Back from hold: %s says %s has resent %s, but %s still can't see it. Check where it went before you close this." % [c.user, f.sender, f.doc, c.first],
+		"info_title": "Call notes",
+		"info": "Waiting on:  \"%s\"\nFrom:        %s, %s\nResent:      about %s today\nTo:          %s\nHeld for:    %s\nLook it up:  Mail Console tab (message trace)\nTell them:   Messages tab" % [
+			f.subject, f.sender, sup[0], when, f.my_addr, "her domain failing DMARC" if was_dmarc else "a mistyped address (her bounce)"],
+		"mail": mail,
+		"chat": chat,
+		"question": "Trace the resent email in the Mail Console (T), tell %s what happened on the Messages tab (C), then close it" % c.first,
+		"options": [
+			"Done: %s has the email now" % c.first,
+			"Hold: waiting on the sender to fix it and resend",
+		],
+		"answer": 1 if hold else 0,
+		"hints": ["Open the Mail Console. %s" % before, (auth_why + " " + where_why).strip_edges(), todo],
+		"explain": "Back from hold, and the resend is in the trace. %s %s" % [auth_why, where_why] if auth_why != ""
+			else "Back from hold: this time it reached us. %s" % where_why,
+	}
+	if hold:  # her IT finishes the fix and she resends again (the next one gets through)
+		out.fu = {"kind": "missing", "c": c.duplicate(), "mail": mail.duplicate(true), "case": "dmarc", "sup": sup.duplicate(),
+			"sf": sf, "sender": f.sender, "s_addr": f.s_addr, "doc": f.doc, "subject": f.subject, "my_addr": f.my_addr, "ip": f.ip,
+			"again": true, "after": at, "esp": unaligned, "waiting": "%s's IT to finish fixing her domain's email setup" % sf}
+	return out
 
 
 # ---------------------------------------------------------------- account lockout
