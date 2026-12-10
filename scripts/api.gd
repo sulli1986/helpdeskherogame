@@ -5,6 +5,9 @@ signal logged_in(username: String, save: Dictionary)
 signal auth_failed(message: String)
 signal saved(ok: bool)
 signal leaderboard_received(rows: Array)
+signal daily_received(data: Dictionary)   # Day 33: today's board {day, rows, count, me?, kept?}
+signal daily_failed(message: String)
+signal daily_started(first: bool)         # Day 33: whether this go is the player's first today
 
 const TOKEN_KEY := "helpdeskhero_token"
 const DEV_BASE := "http://localhost:8787"
@@ -108,6 +111,33 @@ func request_leaderboard() -> void:
 	_request(HTTPClient.METHOD_GET, "/api/leaderboard", null, func(code: int, data: Dictionary) -> void:
 		if code == 200:
 			leaderboard_received.emit(data.get("rows", [])))
+
+
+## Day 33: today's shift board (and, when logged in, the player's own go at it).
+func request_daily(day: int, v: int) -> void:
+	_request(HTTPClient.METHOD_GET, "/api/daily?day=%d&v=%d" % [day, v], null, func(code: int, data: Dictionary) -> void:
+		if code == 200:
+			daily_received.emit(data))
+
+
+## Day 33: a go at today's shift has started. Only the first go each day counts, finished or not.
+func start_daily(day: int, v: int) -> void:
+	if token == "":
+		return
+	_request(HTTPClient.METHOD_POST, "/api/daily/start", {"day": day, "v": v}, func(code: int, d: Dictionary) -> void:
+		if code == 200:
+			daily_started.emit(bool(d.get("first", false))))
+
+
+## Day 33: a finished go at today's shift. Only the first go each day goes on the board.
+func post_daily(data: Dictionary) -> void:
+	if token == "":
+		return
+	_request(HTTPClient.METHOD_POST, "/api/daily", data, func(code: int, d: Dictionary) -> void:
+		if code == 200:
+			daily_received.emit(d)
+		else:
+			daily_failed.emit(str(d.get("error", "Couldn't reach the server (%d)" % code))))
 
 
 func _auth(path: String, user: String, password: String) -> void:

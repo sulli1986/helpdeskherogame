@@ -2,7 +2,8 @@ extends Control
 ## Title screen: log in / register / guest, career stats, start shift, leaderboard.
 
 signal start_requested
-signal guest_requested
+signal daily_requested         # Day 33: today's shift (the same tickets for everyone today)
+signal guest_requested(daily: bool)
 signal logout_requested
 signal achievements_requested
 
@@ -19,6 +20,13 @@ var _user: LineEdit
 var _pass: LineEdit
 var _status: Label
 var _board: Label
+var _daily_head: Label         # Day 33: "Today's shift · 11 Dec"
+var _daily_board: Label
+var _daily_status: Label       # under the button: how it works, or this player's go today
+var _daily_btn: Button
+var _daily_me := {}
+var _scroll: ScrollContainer
+var _lb: PanelContainer
 var _layout: BoxContainer
 var _ach_btn: Button
 var _me := ""
@@ -33,6 +41,7 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	# Scrolls when the screen is too short for it (a phone on its side); centred otherwise.
 	var scroll := ScrollContainer.new()
+	_scroll = scroll
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
@@ -77,7 +86,10 @@ func _ready() -> void:
 	_button(row, "Register").pressed.connect(_do_auth.bind(true))
 	var guest := _button(_login_box, "Play as guest (no saving)")
 	guest.flat = true
-	guest.pressed.connect(func() -> void: guest_requested.emit())
+	guest.pressed.connect(func() -> void: guest_requested.emit(false))
+	var guest_daily := _button(_login_box, "Today's shift as a guest (not on the board)")
+	guest_daily.flat = true
+	guest_daily.pressed.connect(func() -> void: guest_requested.emit(true))
 
 	# Logged in
 	_career_box = VBoxContainer.new()
@@ -91,6 +103,13 @@ func _ready() -> void:
 	go.custom_minimum_size = Vector2(0, 46)
 	go.add_theme_font_size_override("font_size", 20)
 	go.pressed.connect(func() -> void: start_requested.emit())
+	_daily_btn = _button(_career_box, "Today's shift  (D)")
+	_daily_btn.custom_minimum_size = Vector2(0, 40)
+	_daily_btn.add_theme_font_size_override("font_size", 18)
+	_daily_btn.pressed.connect(func() -> void: daily_requested.emit())
+	_daily_status = UI.wrap(UI.label(_career_box, "", 13, UI.MUTED))
+	_daily_status.custom_minimum_size = Vector2(340, 0)
+	_show_daily_status()
 	_ach_btn = _button(_career_box, "Achievements")
 	_ach_btn.pressed.connect(func() -> void: achievements_requested.emit())
 	var out := _button(_career_box, "Log out")
@@ -100,11 +119,12 @@ func _ready() -> void:
 	_status = UI.wrap(UI.label(box, "", 14, Color(1, 0.7, 0.6)))
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	var how := UI.wrap(UI.label(box, "How to play: open a ticket, read the evidence, pick the fix (tap it, or keys 1-4). When the phone rings, answer it (P) before it goes to voicemail; a missed call means ringing them back on the Messages tab before you can close it. Tools open in their own tabs beside the ticket: fix lockouts, access requests and MFA attacks on the Accounts tab, driver problems on the Remote Control tab, reported emails on the Mail Console tab, printers and internet outages on the Network Map tab, and new laptops on the Imaging Bench tab (T), then press Done (or Fixed) on the Ticket tab. Internet down? Test it in the caller's command prompt before you name the fault, and prove the fix the same way. Colleagues who ring about it too: ask where they are (Messages), link the ones in the office to the outage, and they close when you fix it. The Messages tab (C) is where you ask the caller for details the ticket leaves out. The Client Wiki tab (W) has each client's notes, like who can approve access to their files. Earn achievements as you go (see them from the title screen or the shift report). Every shift ends with a promotion review: work enough tickets, then have a good shift to climb from Trainee to Service Delivery Manager, with a pay rise each rank. Stuck? Ask a Senior (H) for a hint, at a quarter of the pay each. Right answers pay more the faster you are. Wrong calls and SLA breaches cost reputation. M toggles sound.", 13, UI.MUTED))
+	var how := UI.wrap(UI.label(box, "How to play: open a ticket, read the evidence, pick the fix (tap it, or keys 1-4). When the phone rings, answer it (P) before it goes to voicemail; a missed call means ringing them back on the Messages tab before you can close it. Tools open in their own tabs beside the ticket: fix lockouts, access requests and MFA attacks on the Accounts tab, driver problems on the Remote Control tab, reported emails on the Mail Console tab, printers and internet outages on the Network Map tab, and new laptops on the Imaging Bench tab (T), then press Done (or Fixed) on the Ticket tab. Internet down? Test it in the caller's command prompt before you name the fault, and prove the fix the same way. Colleagues who ring about it too: ask where they are (Messages), link the ones in the office to the outage, and they close when you fix it. The Messages tab (C) is where you ask the caller for details the ticket leaves out. The Client Wiki tab (W) has each client's notes, like who can approve access to their files. Today's shift (D) gives everyone the same tickets in the same order: your first go each day goes on today's board when you finish it. Earn achievements as you go (see them from the title screen or the shift report). Every shift ends with a promotion review: work enough tickets, then have a good shift to climb from Trainee to Service Delivery Manager, with a pay rise each rank. Stuck? Ask a Senior (H) for a hint, at a quarter of the pay each. Right answers pay more the faster you are. Wrong calls and SLA breaches cost reputation. M toggles sound.", 13, UI.MUTED))
 	how.custom_minimum_size = Vector2(340, 0)
 
 	# Leaderboard
 	var lb := PanelContainer.new()
+	_lb = lb
 	lb.custom_minimum_size = Vector2(280, 0)
 	lb.add_theme_stylebox_override("panel", UI.box(UI.PANEL, 12, 22))
 	_layout.add_child(lb)
@@ -112,6 +132,11 @@ func _ready() -> void:
 	lb.add_child(lbv)
 	UI.label(lbv, "Top techs (career $)", 18, UI.TEXT)
 	_board = UI.label(lbv, "Loading...", 15, UI.MUTED)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 12)
+	lbv.add_child(gap)
+	_daily_head = UI.label(lbv, "Today's shift", 18, UI.ACCENT)
+	_daily_board = UI.label(lbv, "Loading...", 15, UI.MUTED)
 
 	var flip := func() -> void:
 		var vp := get_viewport_rect().size
@@ -123,6 +148,8 @@ func _ready() -> void:
 
 func show_logged_out() -> void:
 	_me = ""
+	_daily_me = {}
+	_show_daily_status()
 	_login_box.visible = true
 	_career_box.visible = false
 	_status.text = ""
@@ -153,10 +180,59 @@ func show_leaderboard(rows: Array) -> void:
 	_board.text = "\n".join(lines)
 
 
+## Day 33: today's board (top 10 on pay before rank bonus) and, when logged in, this player's go.
+func show_daily(data: Dictionary, label: String) -> void:
+	_daily_head.text = "Today's shift  ·  %s" % label
+	var rows: Array = data.get("rows", []) if data.get("rows") is Array else []
+	_daily_me = data.get("me", {}) if data.get("me") is Dictionary else {}
+	if rows.is_empty():
+		_daily_board.text = "No one's finished it yet today."
+	else:
+		var lines := PackedStringArray()
+		for i in rows.size():
+			var r: Dictionary = rows[i]
+			var name := str(r.get("username", "?"))
+			lines.append("%d. %s  $%s  ·  %d/%d right%s" % [i + 1, name, UI.money(int(r.get("score", 0))), int(r.get("correct", 0)),
+				int(r.get("worked", 0)), "  (you)" if _me != "" and name.to_lower() == _me.to_lower() else ""])
+		var n := int(data.get("count", rows.size()))
+		if n > rows.size():
+			lines.append("%d techs today" % n)
+		if _daily_me.has("place") and int(_daily_me.get("place", 0)) > rows.size():
+			lines.append("You: #%d  $%s" % [int(_daily_me.place), UI.money(int(_daily_me.get("score", 0)))])
+		_daily_board.text = "\n".join(lines)
+	_show_daily_status()
+
+
+## Portrait screens stack the boards under the card: scroll down to today's board.
+func scroll_to_board() -> void:
+	_scroll.ensure_control_visible(_daily_board)
+
+
+func _show_daily_status() -> void:
+	if _daily_status == null:
+		return
+	if _daily_me.is_empty():
+		_daily_status.text = "The same tickets for everyone today, in the same order. Your first go each day goes on today's board when you finish it, ranked on pay before your rank bonus."
+	elif _daily_me.get("unfinished", false):
+		_daily_status.text = "Your first go today wasn't finished, so you're not on today's board. Play it for practice: new tickets with the next daily update."
+	else:
+		_daily_status.text = "Your go today: $%s, #%d. Play it again for practice: only your first go counts. New tickets with the next daily update." % [
+			UI.money(int(_daily_me.get("score", 0))), int(_daily_me.get("place", 0))]
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if visible and _career_box.visible and event is InputEventKey and event.pressed and not event.echo \
-			and (event.physical_keycode == KEY_ENTER or event.physical_keycode == KEY_KP_ENTER):
+	if not (visible and event is InputEventKey and event.pressed and not event.echo):
+		return
+	if not _career_box.visible:  # logged out: D is today's shift as a guest (unless typing a name or password)
+		if event.physical_keycode == KEY_D and not (_user.has_focus() or _pass.has_focus()) and _api.token == "":  # not while a saved login is resuming
+			guest_requested.emit(true)
+			get_viewport().set_input_as_handled()
+		return
+	if event.physical_keycode == KEY_ENTER or event.physical_keycode == KEY_KP_ENTER:
 		start_requested.emit()
+		get_viewport().set_input_as_handled()
+	elif event.physical_keycode == KEY_D:
+		daily_requested.emit()
 		get_viewport().set_input_as_handled()
 
 

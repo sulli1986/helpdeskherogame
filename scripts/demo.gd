@@ -55,34 +55,74 @@ func start(m: Node) -> void:
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# From the first frame: a shift, opening on today's feature (the hook card sits over it)
-		[0.0, _start_shift],
-		[1.2, func() -> void:  # Day 32: trace the missing email (refused by the sender's DMARC policy), hold it
-			desk.gen.demo.erase("now_mins")  # from here the trace follows the shift clock
+		# Day 33: today's shift. From the first frame, the title screen with today's board (the hook card sits over it)
+		[0.0, _show_title],
+		[3.0, _start_daily],
+		[3.4, func() -> void:
 			_auto = true
-			_step_t = 0.4],
-		[11.5, func() -> void: desk.elapsed = 190.0],  # while it's on hold, the morning moves on (about 10:50): the resend is traced just before
+			_step_t = 0.6],
+		[12.2, _end_daily],
+		[18.6, _menu_with_board],
+		[19.0, func() -> void: main.title.scroll_to_board()],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
 
 
-func _start_shift() -> void:
-	main.title.visible = false
+const BOARD := [  # Day 33: made-up techs on today's board for the clip
+	{"username": "TierOneTom", "score": 3480, "correct": 13, "worked": 14},
+	{"username": "PatchTuesdayQueen", "score": 3210, "correct": 12, "worked": 13},
+	{"username": "DNSdetective", "score": 2650, "correct": 11, "worked": 13},
+	{"username": "TicketNinja", "score": 2410, "correct": 10, "worked": 12},
+]
+
+
+## Day 33: the title screen, logged in, with today's board and the new Today's shift button.
+func _show_title() -> void:
 	main.summary.visible = false
-	# Day 32: the missing email comes back from hold. Refused by the sender's own DMARC policy (tell
-	# them, Hold); her IT sets up DKIM and she resends it, which passes DMARC but lands in quarantine
-	# (release it, tell them, Done). Day 31's clip traced one to Junk Email ("missing_case": "junk").
-	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the missing email
+	desk.visible = false
+	main.title.visible = true
+	main.title.show_logged_in("DemoTech", main.career)
+	main.title.show_daily({"day": main.perth_day(), "count": 37, "rows": BOARD}, main.day_label(main.perth_day()))
+
+
+## Day 33: press Today's shift: everyone gets the same tickets today. It opens on a lockout.
+func _start_daily() -> void:
+	main.career.solved = 60  # Day 33: no career achievement (Century) on the shift report
+	desk.spawn_scale = 0.01  # no other arrivals: the clip plays one ticket, then jumps to 5pm
 	desk.calls_on = false
-	desk.follow_scale = 40.0  # back from hold in a couple of seconds
-	desk.gen_demo = {"missing_case": "dmarc", "missing_back": "quar", "missing_fix": "dkim", "now_mins": 615}  # 10:15am, the clock set below
-	desk.first_kind = "missing"
-	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
-	desk.start(SEED)
-	desk.elapsed = 150.0  # late morning
-	desk.solved = 3
-	desk.correct = 3
-	desk.cash = 760
+	desk.first_kind = "lockout"
+	main.start_shift(true)
+
+
+## Day 33: skip to 5pm: the shift report puts the go on today's board (made up: the demo has no server).
+func _end_daily() -> void:
+	_auto = false
+	desk.elapsed = desk.SHIFT_SECONDS - 0.5
+	desk.solved += 11
+	desk.correct += 10
+	desk.cash += 2500
+	desk._process(1.0)
+	main._ach_queue.clear()  # no banners over the report: the clip is about the board
+	main._ach_banner.visible = false
+	main._ach_banner_t = 0.0
+	main._daily_text.visible = true
+	main._daily_text.text = "Today's shift: $%s before your rank bonus, #3 of 38 on today's board" % main.UI.money(_base())
+	main._daily_text.add_theme_color_override("font_color", main.UI.GOOD)
+	main._daily_text.add_theme_font_size_override("font_size", 19)
+
+
+func _base() -> int:
+	return int(round(desk.cash / desk.pay_mult))
+
+
+## Day 33: back to the menu, and DemoTech is third on today's board.
+func _menu_with_board() -> void:
+	var rows: Array = BOARD.duplicate()
+	rows[2] = {"username": "DemoTech", "score": clampi(_base(), 2660, 3200), "correct": desk.correct, "worked": desk.solved}
+	rows.insert(3, BOARD[2])
+	_show_menu()
+	main.title.show_daily({"day": main.perth_day(), "count": 38, "rows": rows,
+		"me": {"score": rows[2].score, "place": 3}}, main.day_label(main.perth_day()))
 
 
 ## Day 31: another missing-email ticket arrives in the queue, with its case forced.

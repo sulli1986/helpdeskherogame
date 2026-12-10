@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 33 — 2026-12-11
+- Today's shift: everyone plays the same tickets, in the same order, each day. Tap Today's shift on the title screen (or press D) and see how you stack up
+- Your first go each day goes on today's board when you finish it, beside the career leaderboard, ranked on what you earned before your rank's pay rise, so a Trainee and a Team Lead compete on equal pay. Your shift report shows your place
+- Play it again for practice (only your first go counts, so don't quit part-way), or as a guest without going on the board. New tickets each day (Perth time), and again with each day's update
+
 ## Day 32 — 2026-12-10
 - The resend comes back: a missing email you rightly held now returns to your queue once the supplier says she's sent it again
 - Trace it again in the Mail Console and open the newest copy, not the one refused earlier. Her IT's fix may pass DMARC now, but that only proves who sent it: the resend can still land in Junk Email, in quarantine (release it), or under the Other tab

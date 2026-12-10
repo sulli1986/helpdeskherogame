@@ -33,6 +33,22 @@ function ensureSchema() {
       data TEXT NOT NULL DEFAULT '{}',
       updated_at INTEGER NOT NULL)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS saves_coins ON saves(coins DESC)`),
+    // Today's shift (Day 33): one go per player per Perth day and build (v = the build's day number:
+    // each day's build makes different tickets). The row is made when the go starts (done = 0) and
+    // filled in when it finishes, so quitting a go part-way and starting again doesn't count.
+    // score = shift pay before the career rank bonus, so every rank competes on the same pay.
+    db.prepare(`CREATE TABLE IF NOT EXISTS daily (
+      day INTEGER NOT NULL,
+      v INTEGER NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      done INTEGER NOT NULL DEFAULT 0,
+      score INTEGER NOT NULL DEFAULT 0,
+      correct INTEGER NOT NULL DEFAULT 0,
+      worked INTEGER NOT NULL DEFAULT 0,
+      rep INTEGER NOT NULL DEFAULT 0,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (day, v, user_id))`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS daily_board ON daily(day, v, done, score DESC, at)`),
   ]).catch((e) => { schemaReady = null; throw e; });
   return schemaReady;
 }
@@ -128,6 +144,50 @@ function cleanSave(b: Record<string, unknown>) {
   return out;
 }
 
+// ---------- today's shift (Day 33) ----------
+// Day number in Perth (UTC+8, no daylight saving): the game works it out the same way.
+const perthDay = () => Math.floor((now() + 8 * 3600) / 86400);
+const NOT_SMOKE = "u.username NOT LIKE 'smoke\\_%' ESCAPE '\\'";
+type DailyRow = { done: number; score: number; correct: number; worked: number; at: number };
+
+async function dailyBoard(day: number, v: number, userId: number | null, username = "") {
+  const rows = (await db.prepare(
+    `SELECT u.username, d.score, d.correct, d.worked FROM daily d JOIN users u ON u.id = d.user_id
+     WHERE d.day = ? AND d.v = ? AND d.done = 1 AND ${NOT_SMOKE} ORDER BY d.score DESC, d.at ASC LIMIT 10`,
+  ).bind(day, v).all()) as Array<Record<string, unknown>>;
+  const n = await db.prepare(
+    `SELECT COUNT(*) AS n FROM daily d JOIN users u ON u.id = d.user_id WHERE d.day = ? AND d.v = ? AND d.done = 1 AND ${NOT_SMOKE}`,
+  ).bind(day, v).first<{ n: number }>();
+  const out: Record<string, unknown> = { day, v, rows, count: Number(n?.n ?? 0) };
+  if (userId !== null) {
+    const me = await db.prepare("SELECT done, score, correct, worked, at FROM daily WHERE day = ? AND v = ? AND user_id = ?")
+      .bind(day, v, userId).first<DailyRow>();
+    if (me) await setMe(out, day, v, me, username);
+  }
+  return out;
+}
+
+// The player's own go on the board: their place, or unfinished (started, never finished).
+async function setMe(board: Record<string, unknown>, day: number, v: number, me: DailyRow, username: string) {
+  if (!me.done) {
+    board.me = { unfinished: true };
+    return;
+  }
+  const r = await db.prepare(
+    `SELECT COUNT(*) AS n FROM daily d JOIN users u ON u.id = d.user_id
+     WHERE d.day = ? AND d.v = ? AND d.done = 1 AND ${NOT_SMOKE} AND (d.score > ? OR (d.score = ? AND d.at < ?))`,
+  ).bind(day, v, me.score, me.score, me.at).first<{ n: number }>();
+  const place = 1 + Number(r?.n ?? 0);
+  board.me = { score: me.score, correct: me.correct, worked: me.worked, place };
+  // A replica that hasn't caught up with a go just finished: put it in the list and the count.
+  const rows = board.rows as Array<Record<string, unknown>>;
+  if (place <= 10 && !rows.some((x) => String(x.username).toLowerCase() === username.toLowerCase())) {
+    rows.splice(place - 1, 0, { username, score: me.score, correct: me.correct, worked: me.worked });
+    if (rows.length > 10) rows.pop();
+  }
+  board.count = Math.max(Number(board.count), place);
+}
+
 // ---------- routes ----------
 const USER_RE = /^[A-Za-z0-9_]{3,20}$/;
 
@@ -178,6 +238,16 @@ async function handle(req: Request): Promise<Response> {
   }
 
   const user = await authUser(req, String(body.token ?? ""));
+
+  // Today's board: anyone can read it; a logged-in player also gets their own go ("me").
+  if (req.method === "GET" && path === "/api/daily") {
+    const q = new URL(req.url).searchParams;
+    const asked = int(q.get("day"), 1_000_000);
+    const today = perthDay();
+    const day = asked >= today - 1 && asked <= today ? asked : today;
+    return json(await dailyBoard(day, int(q.get("v"), 100_000), user ? user.id : null, user?.username ?? ""));
+  }
+
   if (!user) return fail("Not logged in", 401);
 
   if (req.method === "GET" && path === "/api/me") return json({ username: user.username, save: await loadSave(user.id) });
@@ -200,6 +270,47 @@ async function handle(req: Request): Promise<Response> {
        RETURNING coins`,
     ).bind(user.id, s.coins, JSON.stringify(s.data), now()).run();
     return json({ ok: true, written: w.rowsAffected > 0, coins: s.coins });
+  }
+
+
+  // Today's shift (Day 33). start: a go has begun; only the player's first go each day counts.
+  // A finish fills in that go; a replay (or a go started after one that was never finished) doesn't.
+  if (req.method === "POST" && (path === "/api/daily/start" || path === "/api/daily")) {
+    const day = int(body.day, 1_000_000), v = int(body.v, 100_000);
+    const today = perthDay();
+    if (day < today - 1 || day > today) return fail("That shift isn't today's any more");
+    const at = now();
+    if (path === "/api/daily/start") {
+      const w = await db.prepare(
+        "INSERT INTO daily (day, v, user_id, done, at) VALUES (?, ?, ?, 0, ?) ON CONFLICT(day, v, user_id) DO NOTHING RETURNING day",
+      ).bind(day, v, user.id, at).run();
+      return json({ ok: true, first: w.rows.length > 0 });
+    }
+    const score = int(body.score, 50_000), correct = int(body.correct, 200), worked = int(body.worked, 200), rep = int(body.rep, 100);
+    const go = String(body.go ?? "");  // "first": this go's start was the first; anything else is a replay
+    let kept = false;
+    if (go === "first" || go === "unknown") {
+      const u = await db.prepare(
+        `UPDATE daily SET done = 1, score = ?, correct = ?, worked = ?, rep = ?, at = ?
+         WHERE day = ? AND v = ? AND user_id = ? AND done = 0 RETURNING day`,
+      ).bind(score, correct, worked, rep, at, day, v, user.id).run();
+      kept = u.rows.length > 0;
+      if (!kept && go === "unknown") {  // the start never reached us (offline at the time): a first finish still counts
+        const w = await db.prepare(
+          `INSERT INTO daily (day, v, user_id, done, score, correct, worked, rep, at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
+           ON CONFLICT(day, v, user_id) DO NOTHING RETURNING day`,
+        ).bind(day, v, user.id, score, correct, worked, rep, at).run();
+        kept = w.rows.length > 0;
+      }
+    }
+    const board = await dailyBoard(day, v, null);
+    if (kept) await setMe(board, day, v, { done: 1, score, correct, worked, at }, user.username);
+    else {
+      const me = await db.prepare("SELECT done, score, correct, worked, at FROM daily WHERE day = ? AND v = ? AND user_id = ?")
+        .bind(day, v, user.id).first<DailyRow>();
+      if (me) await setMe(board, day, v, me, user.username);
+    }
+    return json({ ...board, kept });
   }
 
   if (req.method === "POST" && path === "/api/logout") {

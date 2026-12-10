@@ -115,7 +115,17 @@ var calls_on := true         # demo: no random calls (it rings the ones it wants
 var linked := 0              # Day 30: tickets linked to an open outage this shift
 var metoo_scale := 1.0       # demo: colleagues ring sooner
 var _call_rng := RandomNumberGenerator.new()  # its own stream, so calls don't change which tickets arrive
+# Day 33: today's shift. daily = the Perth day number (main.gd sets it, -1 for an ordinary shift).
+# Every new arrival is made from its own seed (the day, the build and its place in the line), so
+# everyone on today's build gets the same new tickets in the same order, whether they ring, and the
+# same gap before the next one, whatever they did in between (calls, holds, hints).
+var daily := -1
+var daily_build := 0         # the build's day number: a new day's build makes different tickets
+var base_cash := 0           # this shift's pay before the rank bonus (today's board ranks on it)
+var _made := 0               # new tickets made this shift (not follow-ups or colleagues' calls)
+var _daily_gap := 1.0        # today's shift: the next arrival gap's random factor, drawn with the last ticket
 var _call_bar: PanelContainer
+var _shift_tag: Label        # "Shift" in the top bar ("Today's shift" on Day 33's daily shift)
 var _call_label: Label
 var _call_btn: Button
 
@@ -193,9 +203,13 @@ func start(seed_value := -1) -> void:
 		r.seed = seed_value
 	else:
 		r.randomize()
+	if daily >= 0:
+		r.seed = hash("daily-%d-v%d" % [daily, daily_build])
+		_daily_gap = 1.0
 	gen = Tickets.new(r)
 	gen.demo = gen_demo
 	_call_rng.seed = r.seed + 29
+	_made = 0
 	ringing = {}
 	calls_answered = 0
 	calls_missed = 0
@@ -208,6 +222,7 @@ func start(seed_value := -1) -> void:
 	current = {}
 	elapsed = 0.0
 	cash = 0
+	base_cash = 0
 	rep = 100.0
 	solved = 0
 	correct = 0
@@ -217,6 +232,8 @@ func start(seed_value := -1) -> void:
 	_next_spawn = 20.0 / spawn_scale
 	running = true
 	visible = true
+	_shift_tag.text = "Today's shift" if daily >= 0 else "Shift"
+	_shift_tag.add_theme_color_override("font_color", UI.ACCENT if daily >= 0 else UI.MUTED)
 	_show_ticket({})
 	_update_hold_label()
 	_spawn({}, false)  # opens the first ticket straight away (never a call)
@@ -233,7 +250,8 @@ func _process(delta: float) -> void:
 	_next_spawn -= delta
 	if _next_spawn <= 0.0:
 		var progress := elapsed / SHIFT_SECONDS
-		_next_spawn = lerpf(SPAWN_GAP[0], SPAWN_GAP[1], progress) * gen.rng.randf_range(0.7, 1.3) / spawn_scale
+		var gap_roll: float = _daily_gap if daily >= 0 else gen.rng.randf_range(0.7, 1.3)
+		_next_spawn = lerpf(SPAWN_GAP[0], SPAWN_GAP[1], progress) * gap_roll / spawn_scale
 		var unread := queue.filter(func(q: Dictionary) -> bool: return not q.get("seen", false)).size() + int(not ringing.is_empty())
 		if queue.size() < MAX_QUEUE and unread < MAX_UNREAD:
 			_spawn()
@@ -458,6 +476,7 @@ func _resolve(ok: bool, i: int) -> void:
 		share *= 1.0 - HINT_COST * current.get("hints_used", 0)
 		pay = int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) * pay_mult / 10.0)) * 10
 		cash += pay
+		base_cash += int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) / 10.0)) * 10
 		if not more:
 			correct += 1
 			rep = minf(100.0, rep + REP_RIGHT)
@@ -605,11 +624,17 @@ func _update_hold_label() -> void:
 func _spawn(t: Dictionary = {}, can_ring := true) -> void:
 	if t.is_empty():
 		gen.now_mins = int((START_HOUR + (END_HOUR - START_HOUR) * clampf(elapsed / SHIFT_SECONDS, 0.0, 1.0)) * 60.0)
+		var ring_roll := -1.0
+		if daily >= 0:  # Day 33: the same ticket for everyone at this place in today's line
+			gen.rng.seed = hash("daily-%d-v%d-%d" % [daily, daily_build, _made])
+			ring_roll = gen.rng.randf()  # drawn before make(): whether it rings doesn't depend on its content
+			_daily_gap = gen.rng.randf_range(0.7, 1.3)
+		_made += 1
 		t = gen.make(first_kind)
 		first_kind = ""
 		t.id = _next_id
 		_next_id += 1
-		if can_ring and calls_on and ringing.is_empty() and _call_rng.randf() < CALL_KINDS.get(t.kind, 0.0):
+		if can_ring and calls_on and ringing.is_empty() and (ring_roll if ring_roll >= 0.0 else _call_rng.randf()) < CALL_KINDS.get(t.kind, 0.0):
 			ring(t)
 			return
 	_queue(t)
@@ -771,7 +796,8 @@ func _link(i: int) -> void:
 	else:
 		if not p.has("linked"):
 			p.linked = []
-		p.linked.append({"id": current.id, "user": current.user, "pay": pay})
+		p.linked.append({"id": current.id, "user": current.user, "pay": pay,
+			"base": int(round(PAY[3] * LINK_PAY * (1.0 - HINT_COST * current.get("hints_used", 0)) / 10.0)) * 10})
 		if p.has("row") and is_instance_valid(p.row) and p in queue:
 			_update_row_subject(p)
 	cash_earned.emit(0, true)  # worked and right now; the pay comes when the outage is fixed
@@ -811,6 +837,7 @@ func _close_linked(t: Dictionary, ok: bool) -> String:
 			var pay := 0
 			for l in links:
 				pay += int(l.pay)
+				base_cash += int(l.get("base", l.pay))
 			cash += pay
 			cash_earned.emit(pay, false)
 			out = "Linked ticket%s %s closed with it: +$%d." % ["" if links.size() == 1 else "s", ids, pay]
@@ -895,6 +922,8 @@ func _end(reason: String) -> void:
 		"rep": int(maxf(rep, 0.0)), "reason": reason, "hints": hints_asked, "returned": returned,
 		"calls": calls_answered + calls_missed, "missed": calls_missed, "linked": linked,
 		"at_five": reason.begins_with("5:00pm"),  # made it to 5pm (the client didn't walk)
+		"daily": daily,
+		"base": base_cash,  # Day 33: pay before the rank bonus (today's board)
 	})
 
 
@@ -1184,7 +1213,7 @@ func _build() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(spacer)
-	UI.label(hb, "Shift", 14, UI.MUTED)
+	_shift_tag = UI.label(hb, "Shift", 14, UI.MUTED)
 	_cash_label = UI.label(hb, "$0", 18, UI.GOOD)
 	UI.label(hb, "Rep", 14, UI.MUTED)
 	_rep_bar = ProgressBar.new()

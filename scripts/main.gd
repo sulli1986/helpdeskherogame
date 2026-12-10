@@ -19,6 +19,10 @@ var sfx: Node
 var summary: PanelContainer
 var _summary_text: Label
 var _promo_text: Label
+var _daily_text: Label            # Day 33: today's shift, on the shift report (place on today's board)
+var _daily_wait := false          # a finished go at today's shift is being posted
+var _daily_go := ""               # this go at today's shift: "first", "replay", or "unknown" (the start didn't reach the server)
+var build_day := 0                # this build's day number (the top CHANGELOG heading): today's tickets depend on it
 var _news_corner: MarginContainer
 var _ach_banner: PanelContainer   # "Achievement unlocked" slides in at the top, one at a time
 var _ach_banner_label: Label
@@ -45,6 +49,7 @@ func _ready() -> void:
 	_demo = "--demo" in OS.get_cmdline_user_args()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	theme = UI.theme()
+	build_day = _read_build_day()
 
 	var bg := ColorRect.new()
 	bg.color = UI.BG
@@ -67,9 +72,10 @@ func _ready() -> void:
 	pad.add_child(title)
 	title.bind(api)
 	title.start_requested.connect(start_shift)
-	title.guest_requested.connect(func() -> void:
+	title.daily_requested.connect(start_shift.bind(true))
+	title.guest_requested.connect(func(daily: bool) -> void:
 		_logged_in = false
-		start_shift())
+		start_shift(daily))
 	title.achievements_requested.connect(show_achievements)
 	title.logout_requested.connect(func() -> void:
 		api.logout()
@@ -108,6 +114,17 @@ func _ready() -> void:
 
 	api.logged_in.connect(_on_logged_in)
 	api.leaderboard_received.connect(title.show_leaderboard)
+	api.daily_received.connect(_on_daily)
+	api.daily_started.connect(func(first: bool) -> void:
+		if _daily_go != "unknown" or not desk.running:
+			return
+		_daily_go = "first" if first else "replay"
+		if not first:
+			desk.show_toast("Practice go: only your first go today counts", UI.ACCENT))
+	api.daily_failed.connect(func(msg: String) -> void:
+		if _daily_wait:
+			_daily_wait = false
+			_daily_text.text = "Today's shift: not on the board (%s)" % msg)
 
 	if not _demo:  # the demo sets its own fixed portrait scale
 		get_window().size_changed.connect(_fit_ui_scale)
@@ -118,7 +135,7 @@ func _ready() -> void:
 		add_child(d)
 		d.start(self)
 		return
-	api.request_leaderboard()
+	_request_boards()
 	api.try_resume()
 
 
@@ -145,7 +162,7 @@ func _process(delta: float) -> void:
 		_board_timer += delta
 		if _board_timer >= 15.0:
 			_board_timer = 0.0
-			api.request_leaderboard()
+			_request_boards()
 	if not _logged_in:
 		return
 	if _cash_save_timer >= 0.0:
@@ -161,15 +178,85 @@ func _process(delta: float) -> void:
 		api.set_unload_save(snap)
 
 
-func start_shift() -> void:
+## daily: Day 33's today's shift (the same tickets for everyone today, with its own board).
+func start_shift(daily := false) -> void:
 	title.visible = false
 	summary.visible = false
 	_ach_panel.visible = false
 	_ach_shift.clear()
 	_news_corner.visible = false  # it sat over the ticket on phones; V still opens What's new
 	desk.pay_mult = Career.pay_mult(int(career.rank))
+	desk.daily = perth_day() if daily else -1
+	desk.daily_build = build_day
+	_daily_go = ""
+	if daily and _logged_in:
+		_daily_go = "unknown"
+		api.start_daily(desk.daily, build_day)
+	elif daily:
+		_daily_go = "guest"  # started logged out: never posts, even if a resume logs in meanwhile
 	desk.start()
-	track("shift_start", {"mode": "member" if _logged_in else "guest"})
+	track("shift_start", {"mode": "member" if _logged_in else "guest", "daily": daily})
+
+
+# ------------------------------------------------------------------ today's shift (Day 33)
+## Today's number in Perth (UTC+8, no daylight saving), the same day number the server uses.
+static func perth_day() -> int:
+	return int(floor((Time.get_unix_time_from_system() + 8 * 3600) / 86400.0))
+
+
+## "11 Dec" for a Perth day number.
+static func day_label(day: int) -> String:
+	var d := Time.get_date_dict_from_unix_time(day * 86400)
+	return "%d %s" % [d.day, ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][int(d.month) - 1]]
+
+
+## The day number in the top CHANGELOG heading ("## Day 33 — ..."), 0 if there isn't one.
+static func _read_build_day() -> int:
+	var f := FileAccess.open("res://CHANGELOG.md", FileAccess.READ)
+	while f and not f.eof_reached():
+		var l := f.get_line()
+		if l.begins_with("## Day "):
+			return l.substr(7).get_slice(" ", 0).to_int()
+	return 0
+
+
+func _request_boards() -> void:
+	api.request_leaderboard()
+	api.request_daily(perth_day(), build_day)
+
+
+## Today's board arrived (on the title screen, or after posting a finished go).
+func _on_daily(data: Dictionary) -> void:
+	title.show_daily(data, day_label(int(data.get("day", perth_day()))))
+	if not _daily_wait or not data.has("kept"):  # only the answer to the finished go, not a board refresh
+		return
+	_daily_wait = false
+	var me: Dictionary = data.get("me", {}) if data.get("me") is Dictionary else {}
+	if me.get("unfinished", false):
+		_daily_text.text = "Not on today's board: your first go today didn't finish, and only the first go counts. New tickets with the next daily update"
+		return
+	if me.is_empty():
+		_daily_text.text = "Practice go: not on today's board"
+		return
+	var place := "#%d of %d on today's board" % [int(me.get("place", 0)), maxi(int(data.get("count", 0)), int(me.get("place", 0)))]
+	if data.get("kept", false):
+		_daily_text.text = "Today's shift: $%s before your rank bonus, %s" % [UI.money(int(me.score)), place]
+		_daily_text.add_theme_color_override("font_color", UI.GOOD)
+		track("daily_posted", {"place": int(me.get("place", 0))})
+	else:
+		_daily_text.text = "Practice go. Your first go today is on the board: $%s, %s" % [UI.money(int(me.score)), place]
+
+
+func _post_daily(stats: Dictionary) -> void:
+	_daily_text.visible = true
+	_daily_text.add_theme_color_override("font_color", UI.ACCENT)
+	if not _logged_in or _daily_go == "guest":
+		_daily_text.text = "Today's shift: $%s before rank bonus. Log in before your next go to get on today's board" % UI.money(int(stats.base))
+		return
+	_daily_text.text = "Today's shift: $%s before your rank bonus. Putting it on today's board..." % UI.money(int(stats.base))
+	_daily_wait = true
+	api.post_daily({"day": int(stats.daily), "v": build_day, "go": _daily_go, "score": int(stats.base),
+		"correct": int(stats.correct), "worked": int(stats.solved), "rep": int(stats.rep)})
 
 
 func _on_cash_earned(amount: int, resolved: bool) -> void:
@@ -212,6 +299,9 @@ func _on_shift_ended(stats: Dictionary) -> void:
 		"\nNew achievement%s: %s" % ["" if _ach_shift.size() == 1 else "s", ", ".join(_ach_shift)] if not _ach_shift.is_empty() else "",
 		UI.money(career.coins),
 		"" if _logged_in or _demo else "\n(Guest: log in to save your career)"]
+	_daily_text.visible = false
+	if int(stats.get("daily", -1)) >= 0 and not _demo:
+		_post_daily(stats)
 	summary.visible = true
 	_news_corner.visible = not _demo
 	track("shift_end", {"cash": stats.cash, "accuracy": acc})
@@ -238,7 +328,7 @@ func _on_logged_in(_username: String, save: Dictionary) -> void:
 	Achievements.on_login(career)  # saves from before Day 27: the career-wide ones they've already earned
 	playtime = float(save.get("playtime", 0))
 	title.show_logged_in(api.username, career)
-	api.request_leaderboard()
+	_request_boards()  # today's board again, now with this player's own go
 	if newer_locally:
 		save_game()  # push the newer copy back up
 
@@ -290,6 +380,8 @@ func _build_summary() -> void:
 	UI.label(v, "Shift report", 26, UI.ACCENT)
 	_summary_text = UI.wrap(UI.label(v, "", 17, UI.TEXT))
 	_promo_text = UI.wrap(UI.label(v, "", 15, UI.MUTED))  # the promotion review (career.gd)
+	_daily_text = UI.wrap(UI.label(v, "", 15, UI.ACCENT))
+	_daily_text.visible = false
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	v.add_child(row)
@@ -307,7 +399,7 @@ func _build_summary() -> void:
 		title.visible = true
 		if _logged_in:
 			title.show_logged_in(api.username, career)
-		api.request_leaderboard())
+		_request_boards())
 	row.add_child(menu)
 	var ach := Button.new()
 	ach.text = "Achievements"

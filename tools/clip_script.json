@@ -1,20 +1,20 @@
 {
- "day": 32,
+ "day": 33,
  "lines": [
   {
-   "text": "New today: the resent email comes back to your queue."
+   "text": "New today: Today's shift. Everyone plays the same tickets."
   },
   {
-   "text": "Refused by the sender's own DMARC policy? Tell the caller and hold it.",
-   "at": 2.4
+   "text": "Tap Today's shift, and work the same queue as every other tech.",
+   "at": 3.0
   },
   {
-   "text": "Once she resends, trace it again and open the newest copy.",
-   "at": 13.0
+   "text": "Your first go each day lands on today's board, ranked on equal pay.",
+   "at": 12.4
   },
   {
-   "text": "It passes DMARC now, but landed in quarantine. Release it and tell them.",
-   "at": 19.0
+   "text": "Same tickets for everyone. New ones every day.",
+   "at": 19.2
   }
  ]
 }
