@@ -1,20 +1,20 @@
 {
- "day": 33,
+ "day": 34,
  "lines": [
   {
-   "text": "New today: Today's shift. Everyone plays the same tickets."
+   "text": "New today: get callers into their team's shared mailbox."
   },
   {
-   "text": "Tap Today's shift, and work the same queue as every other tech.",
-   "at": 3.0
+   "text": "Check who approved it, then ask what they'll do in it.",
+   "at": 2.6
   },
   {
-   "text": "Your first go each day lands on today's board, ranked on equal pay.",
-   "at": 12.4
+   "text": "Full Access to read it. Send As, or Send on Behalf, to reply from it.",
+   "at": 10.0
   },
   {
-   "text": "Same tickets for everyone. New ones every day.",
-   "at": 19.2
+   "text": "No owner's approval? Change nothing, and hold.",
+   "at": 19.6
   }
  ]
 }

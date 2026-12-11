@@ -1,5 +1,9 @@
 # Changelog
 
+## Day 34 — 2026-12-12
+- Into the team inbox: a new Accounts ticket where a caller wants into their team's shared mailbox, like accounts@ or hr@
+- Check the Client Wiki first: the team mailboxes belong to the same data owners as the shares, so only the owner or their deputy can approve it. Then ask the caller what they'll do in it
+- Open the shared mailbox itself in Accounts and give exactly what's needed: Full Access to read it, plus Send As if replies should come from the team's address alone, or Send on Behalf if they should show who replied. Never hand out its password
 ## Day 33 — 2026-12-11
 - Today's shift: everyone plays the same tickets, in the same order, each day. Tap Today's shift on the title screen (or press D) and see how you stack up
 - Your first go each day goes on today's board when you finish it, beside the career leaderboard, ranked on what you earned before your rank's pay rise, so a Trainee and a Team Lead compete on equal pay. Your shift report shows your place

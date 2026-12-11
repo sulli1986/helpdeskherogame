@@ -55,17 +55,41 @@ func start(m: Node) -> void:
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# Day 33: today's shift. From the first frame, the title screen with today's board (the hook card sits over it)
-		[0.0, _show_title],
-		[3.0, _start_daily],
-		[3.4, func() -> void:
+		# Day 34: shared mailbox access. From the first frame, a shift opening on the new ticket (the hook card sits over it)
+		[0.0, _start_shift],
+		[1.0, func() -> void:
 			_auto = true
-			_step_t = 0.6],
-		[12.2, _end_daily],
-		[18.6, _menu_with_board],
-		[19.0, func() -> void: main.title.scroll_to_board()],
+			_step_t = 0.4],
+		[9.0, _queue_mailbox],  # the next caller waits in the queue: approved by their team leader, so hold
 		[END_AT, func() -> void: get_tree().quit()],
 	]
+
+
+## Day 34: a second mailbox request arrives, approved by someone who can't approve it.
+func _queue_mailbox() -> void:
+	desk.gen.demo["mbx_who"] = "lead"
+	desk.gen.demo["mbx_need"] = "behalf"
+	var t: Dictionary = desk.gen.make("mailbox")
+	t.id = desk._next_id
+	desk._next_id += 1
+	desk._queue(t)
+
+
+## Day 34: a caller wants into their team's shared mailbox. Approved by the data's owner; they reply
+## as the team, so Full Access plus Send As (Send on Behalf would show their name).
+func _start_shift() -> void:
+	main.title.visible = false
+	main.summary.visible = false
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about the mailbox ticket
+	desk.calls_on = false
+	desk.gen_demo = {"mbx_who": "owner", "mbx_need": "send_as"}
+	desk.first_kind = "mailbox"
+	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
+	desk.start(SEED)
+	desk.elapsed = 150.0  # late morning
+	desk.solved = 3
+	desk.correct = 3
+	desk.cash = 760
 
 
 const BOARD := [  # Day 33: made-up techs on today's board for the clip
@@ -264,6 +288,9 @@ func _plan_accounts(t: Dictionary) -> void:
 	if t.acct.get("leaver", false):  # Day 25: offboard a leaver
 		_plan_leaver(t)
 		return
+	if t.acct.get("mailbox", false):  # Day 34: shared mailbox access
+		_plan_mailbox(t)
+		return
 	if t.has("chat"):  # Day 19: ask the caller what the ticket leaves out, and wait for the reply
 		var msgs: Node = desk._msgs
 		_plan.append_array([
@@ -343,6 +370,29 @@ func _plan_leaver(t: Dictionary) -> void:
 		[acc.remove_licence, 1.2],
 		[desk.answer.bind(0), RESULT_TIME + 1.4],
 	]
+
+
+## Day 34: ask what they'll do in the mailbox, check the approver on the Client Wiki, then open the shared
+## mailbox in Accounts, tick the caller's Full Access and the send right they need, and close it as Done.
+func _plan_mailbox(t: Dictionary) -> void:
+	var acc: Node = desk._accounts
+	var msgs: Node = desk._msgs
+	var wiki: Node = desk._wiki
+	var goal: Dictionary = t.acct.goal
+	_plan = [
+		[desk.show_tab.bind("msgs"), 0.8],
+		[msgs.ask.bind(0), _messages_wait() + 0.6],
+		[desk.show_tab.bind("wiki"), 0.1],
+		[func() -> void: _scroll_to(wiki.owners_head if wiki.owners_head else wiki), 2.4],
+		[desk.show_tab.bind("accounts"), 0.1],
+		[acc.select.bind(goal.mbx), 0.1],
+		[_scroll_to.bind(acc._profile), 2.0],
+		[func() -> void: _scroll_to(acc.perm_rows.get(goal.sam, acc)), 1.4],
+		[acc.set_perm.bind(goal.sam, "full", true), 1.0],
+	]
+	if goal.need != "read":
+		_plan.append([acc.set_perm.bind(goal.sam, goal.need, true), 1.4])
+	_plan.append([desk.answer.bind(0), RESULT_TIME + 2.0])
 
 
 ## Day 10: Remote Control: connect to the caller's PC, read the hardware ID and the processor,

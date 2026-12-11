@@ -13,7 +13,7 @@ extends RefCounted
 ## New ticket types: add a _make_<kind>() and list it in KINDS. Keep answers technically right;
 ## the players are often real IT people.
 
-const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk", "missing"]
+const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk", "missing", "mailbox"]
 
 const CLIENTS := [
 	["Greenfield Wines", "greenfieldwines.com"],
@@ -1028,6 +1028,202 @@ func _make_share(c: Dictionary) -> Dictionary:
 	return out
 
 
+# ---------------------------------------------------------------- shared mailbox access (Day 34)
+## Done in Toolbox > Accounts: a team's shared mailbox has its own entry with its permissions. The caller
+## wants into it; it belongs to a department, so (like a share) only that data's owner or deputy on the
+## Client Wiki can approve it. Approved: ask what they need, then give exactly that: Full Access to read
+## it, plus Send As (replies come from the mailbox's address alone) or Send on Behalf ("Priya Patel on
+## behalf of Accounts Team") if they send from it. Never reset or hand out the mailbox's password.
+const MBX := {"Finance": ["accounts", "Accounts Team"], "HR": ["hr", "HR Team"], "Projects": ["projects", "Projects Team"],
+	"Marketing": ["marketing", "Marketing Team"]}
+const MBX_NEEDS := ["read", "send_as", "behalf"]
+const MBX_PERMS := {"full": "Full Access", "send_as": "Send As", "behalf": "Send on Behalf"}
+
+
+func _make_mailbox(c: Dictionary) -> Dictionary:
+	var wiki := wiki_page(c.client)
+	var guard := 0
+	while c.user in wiki.people and guard < 200:  # the requester isn't on the client's wiki page
+		guard += 1
+		c.first = _pick(FIRST)
+		c.last = _pick(LAST)
+		c.user = "%s %s" % [c.first, c.last]
+		c.sam = (c.first.substr(0, 1) + c.last).to_lower()
+	var depts: Array = DEPTS.duplicate()
+	_shuffle(depts)
+	var dept: String = depts[0]
+	var need: String = demo.get("mbx_need", _pick(MBX_NEEDS))
+	var roll := rng.randf()
+	var who: String = "owner" if roll < 0.3 else ("deputy" if roll < 0.55 else ("other" if roll < 0.7 else ("lead" if roll < 0.85 else "none")))
+	who = demo.get("mbx_who", who)
+	var approver := ""
+	var other_dept: String = depts[1]
+	if who == "owner":
+		approver = wiki.owners[dept].owner
+	elif who == "deputy":
+		approver = wiki.owners[dept].deputy
+	elif who == "other":
+		approver = wiki.owners[other_dept].owner
+	elif who == "lead":
+		guard = 0
+		while guard < 200:
+			guard += 1
+			approver = "%s %s" % [_pick(FIRST), _pick(LAST)]
+			if not approver.begins_with(c.first + " ") and not approver in wiki.people:
+				break
+	var job: String = _pick(["Office Manager", "Accounts", "Reception", "Admin Officer", "Project Lead"])
+	var acct := _directory(c, job)
+	acct.erase("target")
+	var colleagues: Array = acct.users.filter(func(x: Dictionary) -> bool: return x.sam != c.sam)
+	var others: Array = colleagues.filter(func(x: Dictionary) -> bool: return not x.name.begins_with(c.first + " "))
+	if others.is_empty():  # every colleague shares the caller's first name: keep the closest namesake out
+		others = colleagues.slice(1) if colleagues.size() > 1 else colleagues
+	# The department's mailbox, and another team's beside it, each with a few people already in it.
+	var boxes: Array = []
+	for d in [dept, depts[2]]:
+		var holders: Array = (others if d == dept else colleagues).duplicate()  # the namesake isn't in theirs yet
+		_shuffle(holders)
+		var full: Array = [holders[0].sam]
+		var send_as: Array = [holders[0].sam] if rng.randf() < 0.5 else []
+		if holders.size() > 1 and rng.randf() < 0.5:
+			full.append(holders[1].sam)
+		boxes.append({
+			"name": MBX[d][1], "sam": MBX[d][0], "upn": "%s@%s" % [MBX[d][0], c.domain], "title": "Shared mailbox (%s)" % d,
+			"locked": false, "lock_info": "", "pwd": "never used: nobody signs in to a shared mailbox",
+			"reset": false, "must_change": false, "mobile": "none", "methods": "none", "licence": "None",
+			"device": "none", "groups": [], "shared": true, "blocked": true,
+			"mbx": {"type": "Shared", "gb": snappedf(rng.randf_range(1.5, 24.0), 0.1), "full": full, "send_as": send_as, "behalf": []},
+		})
+	acct.users.append_array(boxes)
+	acct.orig = acct.users.duplicate(true)
+	acct.mailbox = true
+	var s := {"dept": dept, "need": need, "who": who, "approver": approver, "other_dept": other_dept, "job": job,
+		"pwd_ask": rng.randf() < 0.4}
+	var t := _mailbox_ticket(c, wiki, acct, s)
+	if not who in ["owner", "deputy"]:  # held right: the data's owner or deputy approves it later and it comes back
+		t.fu = {"kind": "mailbox", "c": c.duplicate(), "acct": acct.duplicate(true), "s": s.duplicate(),
+			"waiting": "the %s data's owner or deputy to approve it" % dept}
+	return t
+
+
+## Back from hold: the department's data owner or deputy has approved it in the PSA. Still ask what they need.
+func _follow_mailbox(f: Dictionary) -> Dictionary:
+	var c: Dictionary = f.c
+	var wiki := wiki_page(c.client)
+	var acct: Dictionary = f.acct.duplicate(true)
+	acct.users = acct.orig.duplicate(true)
+	var s: Dictionary = f.s.duplicate()
+	s.who = "owner" if rng.randf() < 0.6 else "deputy"
+	s.approver = wiki.owners[s.dept][s.who]
+	return _mailbox_ticket(c, wiki, acct, s, true)
+
+
+func _mailbox_ticket(c: Dictionary, wiki: Dictionary, acct: Dictionary, s: Dictionary, back := false) -> Dictionary:
+	var dept: String = s.dept
+	var need: String = s.need
+	var who: String = s.who
+	var approver: String = s.approver
+	var own: Dictionary = wiki.owners[dept]
+	var addr := "%s@%s" % [MBX[dept][0], c.domain]
+	var box: String = MBX[dept][1]
+	var approved: bool = who in ["owner", "deputy"]
+	var hold_why := "nobody approved it, and only the %s data's owner (%s) or deputy (%s) can" % [dept, own.owner, own.deputy]
+	if who == "other":
+		hold_why = "%s owns the %s data, not %s, so their approval doesn't count" % [approver, s.other_dept, dept]
+	elif who == "lead":
+		hold_why = "%s isn't the %s data's owner or deputy on the Client Wiki, so their approval doesn't count" % [approver, dept]
+	var said := ""
+	var how := ""
+	match need:
+		"read":
+			said = "Only to read it. I'm keeping an eye on what comes in to %s and filing it into folders. The team answers them, I won't send anything from it." % addr
+			how = "Full Access only: they read and file the mail but never send from it"
+		"send_as":
+			said = "I'll be reading what comes in and replying to it. The replies have to come from %s itself: people should only ever see the %s address, not my name." % [addr, box]
+			how = "Full Access to read it, plus Send As so replies come from %s alone" % addr
+		"behalf":
+			said = "I'll read what comes in and answer some of it. %s wants people to see who actually replied, so it should show my name and the team's, like \"%s on behalf of %s\"." % [own.owner.get_slice(" ", 0), c.user, box]
+			how = "Full Access to read it, plus Send on Behalf so replies show \"%s on behalf of %s\"" % [c.user, box]
+	acct.goal = {"hold": not approved, "sam": c.sam, "mbx": MBX[dept][0], "need": need, "unlock": false, "reset": false,
+		"must_change": false, "add": [], "hold_why": hold_why,
+		"held_msg": "%s approved it, and they're the %s data's %s on the Client Wiki: give %s %s" % [approver, dept, who, c.first, how]}
+	var who_said := "I asked %s, and they've approved it in the ticket." % approver
+	if who == "lead":
+		who_said = "%s, my team leader. They've approved it in the ticket." % approver
+	elif who == "none":
+		who_said = "%s said it'd be fine. Does someone have to approve it?" % ["My manager", "The team"][rng.randi() % 2]
+	elif back:
+		who_said = "%s did. They've approved it in the ticket." % approver
+	var opening := "Hi, can I get into the %s mailbox (%s)? I'm helping the %s team out." % [box, addr, dept]
+	if back:
+		opening = "Hi again! %s has approved it now. Can I get into %s?" % [approver, addr]
+	elif s.pwd_ask:
+		opening += " Or could someone just send me its password? That's probably quicker."
+	var chat := {
+		"with": c.user, "about": "Chat with %s (%s), who wants into the %s mailbox." % [c.user, s.job, box],
+		"log": [{"me": false, "text": opening}],
+		"asks": [
+			{"q": "What will you do in it: just read the mail, or send from it too? How should your emails show up?", "a": said, "need": approved,
+				"missing": "You never asked %s what they need to do in the mailbox, so the access you gave was a guess" % c.first},
+			{"q": "Who approved this?", "a": who_said, "need": false},
+			{"q": "Can't you use your own mailbox?", "a": "Not really: the %s emails all go to %s, and the team needs them kept in one place." % [dept, addr], "need": false},
+		],
+	}
+	var approval_line := "Approval:  none. %s says it'll be fine" % c.first
+	if who == "lead":
+		approval_line = "Approval:  %s in the PSA: \"Approved, I'm %s's team leader\"" % [approver, c.first]
+	elif who != "none":
+		approval_line = "Approval:  %s in the PSA: \"Approved\"%s" % [approver, " (after we held it)" if back else ""]
+	var meaning := ""
+	match who:
+		"owner": meaning = "%s is the %s data's owner on the Client Wiki, and %s is the %s team's mailbox, so the approval counts." % [approver, dept, addr, dept]
+		"deputy": meaning = "%s is listed as the %s data's deputy on the Client Wiki, and %s is the %s team's mailbox, so the approval counts." % [approver, dept, addr, dept]
+		"other": meaning = "%s is on the Client Wiki, but as the owner of the %s data. %s is the %s team's mailbox, so that approval doesn't count." % [approver, s.other_dept, addr, dept]
+		"lead": meaning = "%s isn't the %s data's owner or deputy on the Client Wiki. A team leader can't approve access to a mailbox their team doesn't own." % [approver, dept]
+		"none": meaning = "There's no approval at all, and the requester saying it's fine isn't approval from the %s data's owner." % dept
+	if approved:
+		meaning += " Full Access lets someone open the mailbox and read it, but not send from it. Send As sends as the mailbox alone; Send on Behalf shows the sender's name too."
+	var explain := ""
+	if approved:
+		explain = "%s is the %s data's %s on the Client Wiki, so it's approved. %s needs %s. Full Access opens the mailbox and its mail but can't send; Send As and Send on Behalf are two different ways to send from it, so give only the one that fits (with both, Exchange sends as the mailbox alone). Never hand out a shared mailbox's password: its sign-in stays blocked and people open it with their own account. Outlook on the desktop adds the mailbox by itself (it can take up to an hour); in Outlook on the web they add it by hand." % [
+			approver, dept, who, c.first, how]
+	else:
+		var why := "Nobody has approved it"
+		if who == "other":
+			why = "%s owns the %s data, not %s" % [approver, s.other_dept, dept]
+		elif who == "lead":
+			why = "%s is a team leader, not the %s data's owner or deputy" % [approver, dept]
+		explain = "%s. %s is the %s team's mailbox, and only that data's owner or their deputy can approve access to it (Client Wiki), so change nothing and ask %s or %s to approve it in the PSA." % [
+			why, addr, dept, own.owner, own.deputy]
+		if s.pwd_ask:
+			explain += " And never send anyone a shared mailbox's password, approved or not."
+	var short_need: String = {"read": "Full Access and nothing else", "send_as": "Full Access and Send As", "behalf": "Full Access and Send on Behalf"}[need]
+	return {
+		"priority": 3,
+		"subject": "Access to the %s mailbox%s" % [box, " (approved)" if back else ""],
+		"body": ("Back from hold: %s has approved %s's request in the PSA. It still doesn't say what %s needs to do in the mailbox." % [approver, c.user, c.first] if back
+			else "%s asked in chat: \"Can I get into the %s mailbox?\" It doesn't say whether they only need to read it or send from it too." % [c.user, box]),
+		"chat": chat,
+		"info_title": "Request",
+		"info": "Mailbox:   %s (%s, shared mailbox of the %s team)\nAsked for: access for %s (read it, or send from it too? ask them: Messages tab)\n%s\nPolicy:    the %s data's owner or deputy approves (Client Wiki)" % [addr, box, dept, c.user, approval_line, dept],
+		"acct": acct,
+		"wiki": true,
+		"question": "Check the Client Wiki (W), ask what they need (C), then set the mailbox's permissions in Accounts (T) or hold",
+		"options": [
+			"Done: I've set the mailbox's permissions in Accounts",
+			"Hold: change nothing, get the %s data owner's approval first" % dept,
+		],
+		"answer": 0 if approved else 1,
+		"hints": [
+			"Open the Client Wiki tab: who owns the %s data, and who's their deputy? Compare that with who approved it. Then ask %s on the Messages tab what they'll do in the mailbox." % [dept, c.first],
+			meaning,
+			("Ask %s on the Messages tab (C). Then in Accounts open %s (the shared mailbox, not the person), find %s (not their namesake) under its permissions, give %s, and press Done." % [c.first, box, c.user, short_need] if approved
+				else "Change nothing in Accounts and press Hold: %s or %s has to approve it in the PSA first." % [own.owner, own.deputy]),
+		],
+		"explain": explain,
+	}
+
+
 ## Toolbox > Client Wiki: each client's page, the same every time for that client (seeded from its
 ## name, not the shift). Who owns each department's data (and their deputy), the client's procedures.
 ## people = every name on the page, so tickets can pick someone who isn't on it.
@@ -1079,6 +1275,7 @@ static func wiki_page(client: String) -> Dictionary:
 			"PRINT01: print server", "FW01: firewall and internet link"],
 		"procedures": [
 			"Access to a share: only that data's owner or their deputy (below) can approve it, in writing in the PSA. Nobody else can: not a line manager, a team leader, or another department's owner. Grant the least access that does the job.",
+			"Shared mailboxes (accounts@, hr@, projects@, marketing@) belong to that department: the same data owner or deputy approves access, in the PSA. Full Access to read it; add Send As or Send on Behalf only for someone who sends from it. Never give out a shared mailbox's password: its sign-in stays blocked.",
 			"Identity checks before you act on a caller's request (unlock or reset their password, change their MFA, read out a BitLocker key): call back on the mobile on file in Accounts, never on a number the caller gives you. Containing a compromised account (reset the password, revoke sessions, remove the attacker's methods) doesn't wait for a callback: do it straight away.",
 			"Leavers: only the Managing Director or the HR Manager can ask us to close a staff account, in the PSA. Do it once their last day is over (straight away if they're being let go): block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give whoever the requester names Full Access, then remove the licence. Never delete the account: the shared mailbox lives on it.",
 			"Low disk space: get C: to at least 20 GB free. Windows' own temporary files are safe to remove, and so is OneDrive's Free up space (the files stay in the cloud). Downloads and the Recycle Bin are the user's own files: ask them first. Never delete someone's work to hit the number: if that isn't enough, hold and raise a bigger drive with the client.",

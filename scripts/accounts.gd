@@ -21,10 +21,16 @@ extends VBoxContainer
 ##   mbx = {type: "User"/"Shared", gb, delegates: [sam] (Full Access), reply: "" or the automatic reply,
 ##   reply_to: the sam it sends people to}. goal.delegate = who gets Full Access, goal.reply = whether the
 ##   requester wants an automatic reply. check_leaver() judges these tickets.
+## acct.mailbox (shared mailbox tickets, Day 34): the list also holds shared mailboxes (shared: true,
+##   blocked: true, licence "None") whose mbx = {type: "Shared", gb, full, send_as, behalf: [sam]}.
+##   goal.mbx = the mailbox the caller (goal.sam) wants, goal.need = "read" / "send_as" / "behalf".
+##   check_mailbox() judges these tickets.
 
 signal changed
 
 const UI := preload("res://scripts/ui.gd")
+const PERMS := ["full", "send_as", "behalf"]
+const PERM_NAMES := {"full": "Full Access", "send_as": "Send As", "behalf": "Send on Behalf"}
 
 var acct: Dictionary = {}
 var selected := ""        # sam of the open profile
@@ -34,6 +40,7 @@ var _list: VBoxContainer
 var _profile: Label
 var _actions: HFlowContainer
 var _groups: VBoxContainer
+var _groups_head: Label
 var _title: Label
 var _lic_head: Label
 var _lic: VBoxContainer
@@ -42,6 +49,7 @@ var sec_log: Control      # the sign-in log box (the demo scrolls to it)
 var dev_head: Control     # BitLocker tickets: the Devices heading (the demo scrolls to it)
 var off_head: Control     # leaver tickets: the Offboarding heading (the demo scrolls to it)
 var mbx_head: Control     # leaver tickets: the Mailbox heading (the demo scrolls to it)
+var perm_rows := {}       # shared mailbox tickets: sam -> that person's permissions row (the demo scrolls to it)
 var _client := ""
 var _arm_delete := ""     # leaver tickets: the user whose Delete button is waiting for a second press
 var shown := {}           # BitLocker key ids whose recovery password is on screen
@@ -70,7 +78,7 @@ func _init() -> void:
 	_lic = VBoxContainer.new()
 	_lic.add_theme_constant_override("separation", 4)
 	add_child(_lic)
-	UI.label(self, "Groups (ticked = member)", 13, UI.MUTED)
+	_groups_head = UI.label(self, "Groups (ticked = member)", 13, UI.MUTED)
 	_groups = VBoxContainer.new()
 	_groups.add_theme_constant_override("separation", 4)
 	add_child(_groups)
@@ -269,6 +277,18 @@ func delete_user() -> void:
 	_changed()
 
 
+## Shared mailboxes: give the person (sam) one of the open mailbox's permissions, or take it away.
+func set_perm(sam: String, perm: String, on: bool) -> void:
+	var u := _user(selected)
+	if not _enabled or not u.get("shared", false) or (sam in u.mbx[perm]) == on:
+		return
+	if on:
+		u.mbx[perm].append(sam)
+	else:
+		u.mbx[perm].erase(sam)
+	_changed()
+
+
 func _live(u: Dictionary) -> bool:
 	return not u.is_empty() and not u.get("deleted", false)
 
@@ -290,6 +310,8 @@ static func spare(a: Dictionary, sku: String) -> int:
 static func check(a: Dictionary, held: bool) -> Array:
 	if a.get("leaver", false):
 		return check_leaver(a, held)
+	if a.get("mailbox", false):
+		return check_mailbox(a, held)
 	var goal: Dictionary = a.goal
 	var out: Array = []
 	var touched := false
@@ -435,6 +457,82 @@ static func check_leaver(a: Dictionary, held: bool) -> Array:
 	return out
 
 
+## Shared mailbox tickets: on the right mailbox, give the caller exactly what they need (Full Access, plus
+## Send As or Send on Behalf if they send from it). Touch nobody else's access, never reset the mailbox's
+## password or unblock its sign-in, and change nothing at all when it isn't approved.
+static func check_mailbox(a: Dictionary, held: bool) -> Array:
+	var goal: Dictionary = a.goal
+	var out: Array = []
+	var touched := false
+	var t := _user_in(a.users, goal.sam)
+	var first: String = t.name.get_slice(" ", 0)
+	for i in a.users.size():
+		var u: Dictionary = a.users[i]
+		var o: Dictionary = a.orig[i]
+		var diffs := _diffs(u, o)
+		if diffs.is_empty():
+			continue
+		if not u.get("shared", false):
+			out.append("Changed %s's account too (%s). Nobody asked for that" % [u.name, ", ".join(diffs)])
+			continue
+		for p in PERMS:
+			for s in u.mbx[p]:
+				if s in o.mbx[p]:
+					continue
+				if s == goal.sam and u.sam == goal.mbx:
+					touched = true
+				elif s == goal.sam:
+					out.append("Gave %s %s on %s: that's the wrong team's mailbox" % [first, PERM_NAMES[p], u.upn])
+				else:
+					var x := _user_in(a.users, s)
+					out.append("Gave %s %s on %s: %s" % [x.name, PERM_NAMES[p], u.upn,
+						"the request is for %s, not their namesake" % t.name if x.name.get_slice(" ", 0) == first else "nobody asked for that"])
+			for s in o.mbx[p]:
+				if not s in u.mbx[p]:
+					out.append("Took %s's %s on %s away: nobody asked for that" % [_user_in(a.users, s).name, PERM_NAMES[p], u.upn])
+		if u.reset:
+			out.append("Reset the %s mailbox's password: nobody signs in to a shared mailbox, and its password is never handed out. People open it with their own account once you give them access" % u.name)
+		if not u.blocked:
+			out.append("Unblocked sign-in to the %s mailbox: keep it blocked. People get in with their own account and the permissions you give them" % u.name)
+		var rest: Array = diffs.filter(func(d: String) -> bool: return not d in ["mailbox access changed", "password reset", "sign-in unblocked"])
+		if not rest.is_empty():
+			out.append("Changed the %s mailbox's account (%s). Nobody asked for that" % [u.name, ", ".join(rest)])
+	if goal.hold:
+		if touched:
+			out.push_front("Gave %s access to the mailbox: %s" % [first, goal.hold_why])
+		elif not held:
+			out.push_front("Nothing to mark done: %s" % goal.hold_why)
+		return out
+	if held:
+		out.push_front(goal.held_msg)
+		return out
+	var m: Dictionary = _user_in(a.users, goal.mbx).mbx
+	var box: String = _user_in(a.users, goal.mbx).upn
+	var sa: bool = goal.sam in m.send_as
+	var ob: bool = goal.sam in m.behalf
+	if not goal.sam in m.full:
+		out.append("%s can't open %s to read its mail: give them Full Access" % [first, box])
+	match goal.need:
+		"read":
+			if sa or ob:
+				out.append("Gave %s %s: they only read and file the mail and never send from it, so Full Access alone does the job (least privilege)" % [first, " and ".join(([PERM_NAMES.send_as] if sa else []) + ([PERM_NAMES.behalf] if ob else []))])
+		"send_as":
+			if not sa and ob:
+				out.append("Gave Send on Behalf: %s's replies would show \"%s on behalf of\" the team, but they have to come from %s alone. That's Send As" % [first, t.name, box])
+			elif not sa:
+				out.append("%s can't send from %s: their replies have to come from the mailbox's own address, so they need Send As" % [first, box])
+			elif ob:
+				out.append("Gave Send on Behalf as well as Send As: they're two different ways of sending from it, and %s only needs Send As" % first)
+		"behalf":
+			if not ob and sa:
+				out.append("Gave Send As: %s's replies would look like they came from %s alone, but they're meant to show who replied. That's Send on Behalf" % [first, box])
+			elif not ob:
+				out.append("%s can't send from %s: their replies should show \"%s on behalf of\" the team, so they need Send on Behalf" % [first, box, t.name])
+			elif sa:
+				out.append("Gave Send As as well as Send on Behalf: when someone has both, Exchange sends as the mailbox alone, so %s's name wouldn't show. Give only Send on Behalf" % first)
+	return out
+
+
 static func _diffs(u: Dictionary, o: Dictionary) -> Array:
 	var d: Array = []
 	if u.locked != o.locked:
@@ -467,7 +565,14 @@ static func _diffs(u: Dictionary, o: Dictionary) -> Array:
 	var om: Dictionary = o.get("mbx", {})
 	if m.get("type", "") != om.get("type", ""):
 		d.append("mailbox converted")
-	if m.get("delegates", []) != om.get("delegates", []):
+	var access_changed: bool = m.get("delegates", []) != om.get("delegates", [])
+	for p in PERMS:
+		var x: Array = m.get(p, []).duplicate()
+		var y: Array = om.get(p, []).duplicate()
+		x.sort()
+		y.sort()
+		access_changed = access_changed or x != y
+	if access_changed:
 		d.append("mailbox access changed")
 	if m.get("reply", "") != om.get("reply", ""):
 		d.append("automatic reply")
@@ -526,8 +631,10 @@ func _refresh() -> void:
 	dev_head = null
 	off_head = null
 	mbx_head = null
+	perm_rows = {}
 	_lic_head.visible = acct.has("skus")
 	_lic.visible = acct.has("skus")
+	_groups_head.visible = not _user(selected).get("shared", false)
 	if acct.is_empty():
 		return
 	for s in acct.get("skus", []):
@@ -536,7 +643,7 @@ func _refresh() -> void:
 			"%d spare" % n if n > 0 else "NONE SPARE"], 13, UI.TEXT if n > 0 else Color(1, 0.75, 0.3)))
 	for u in acct.users:
 		var b := Button.new()
-		b.text = "%s  ·  %s%s" % [u.name, u.title, "   [LOCKED]" if u.locked else ("   [LEFT]" if u.has("left") else ("   [DELETED]" if u.get("deleted", false) else ""))]
+		b.text = "%s  ·  %s%s" % [u.name, u.title, "   [LOCKED]" if u.locked else ("   [SHARED MAILBOX]" if u.get("shared", false) else "   [LEFT]" if u.has("left") else ("   [DELETED]" if u.get("deleted", false) else ""))]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.focus_mode = Control.FOCUS_NONE
 		b.clip_text = true
@@ -548,6 +655,9 @@ func _refresh() -> void:
 	var u := _user(selected)
 	if u.is_empty():
 		_profile.text = "Pick a user to open their profile."
+		return
+	if u.get("shared", false):
+		_build_mailbox(u)
 		return
 	_profile.text = "\n".join([
 		"Name:        %s (%s)" % [u.name, u.title],
@@ -706,6 +816,47 @@ func _build_leaver(u: Dictionary) -> void:
 		_row(_sec, "Really delete %s? It deletes their mailbox too, shared or not." % u.name, "Yes, delete the user", delete_user, true)
 	else:
 		_row(_sec, "Delete the user (and everything on the account)", "Delete user", delete_user, true)
+
+
+## Shared mailbox tickets: the mailbox's own page. Nobody signs in to it: people open it with their own
+## account through its permissions, one row per person with a box for each permission.
+func _build_mailbox(u: Dictionary) -> void:
+	var m: Dictionary = u.mbx
+	_profile.text = "\n".join([
+		"Name:        %s (%s)" % [u.name, u.title],
+		"Address:     %s" % u.upn,
+		"Type:        Shared mailbox, %.1f GB" % m.gb,
+		"Sign-in:     %s" % ("Blocked (people open it with their own account)" if u.blocked else "ALLOWED: anyone with its password can sign in as it"),
+		"Password:    %s" % u.pwd,
+		"Licence:     None (a shared mailbox needs none up to 50 GB)",
+	])
+	_action("Reset password", reset_password, true)
+	_action("Allow sign-in" if u.blocked else "Block sign-in", block_signin.bind(not u.blocked), true)
+	mbx_head = UI.label(_sec, "Mailbox permissions", 14, UI.ACCENT)
+	for line in [
+		"Full Access: open this mailbox in Outlook and read, file and delete its mail. It can't send.",
+		"Send As: send mail that comes from %s alone." % u.upn,
+		"Send on Behalf: send mail that shows as \"<their name> on behalf of %s\"." % u.name,
+	]:
+		UI.wrap(UI.label(_sec, line, 13, UI.MUTED))
+	for x in acct.users:
+		if x.get("shared", false):
+			continue
+		var row := HFlowContainer.new()
+		row.add_theme_constant_override("h_separation", 10)
+		_sec.add_child(row)
+		perm_rows[x.sam] = row
+		var l := UI.wrap(UI.label(row, "%s  ·  %s" % [x.name, x.title], 14, UI.TEXT))
+		l.custom_minimum_size.x = 260
+		for p in PERMS:
+			var cb := CheckBox.new()
+			cb.text = PERM_NAMES[p]
+			cb.button_pressed = x.sam in m[p]
+			cb.disabled = not _enabled
+			cb.focus_mode = Control.FOCUS_NONE
+			cb.custom_minimum_size = Vector2(0, 44 if touch else 30)
+			cb.toggled.connect(func(on: bool) -> void: set_perm(x.sam, p, on))
+			row.add_child(cb)
 
 
 ## A line of text with a button beside it (the button drops under the text on narrow screens).

@@ -460,6 +460,8 @@ func _check_acct(kind: String, t: Dictionary) -> void:
 	var b: Dictionary = a.duplicate(true)
 	if a.get("leaver", false):
 		_check_leaver(kind, t)
+	elif a.get("mailbox", false):
+		_check_mailbox(kind, t)
 	elif not a.goal.hold:  # do exactly what the goal asks, then Done must pass and Hold must not
 		for u in b.users:
 			if u.sam == a.goal.sam:
@@ -1062,6 +1064,99 @@ func _check_leaver(kind: String, t: Dictionary) -> void:
 				harms[i].call(u)
 		if A.check(b, false).is_empty():
 			_fail(kind, "leaver: harmful or missed step %d wasn't caught" % i)
+
+
+## Day 34: shared mailbox tickets: the right permissions on the right mailbox pass (and Hold doesn't);
+## every wrong permission, wrong person, wrong mailbox or password move is caught; on a hold, any access is.
+func _check_mailbox(kind: String, t: Dictionary) -> void:
+	var A = load("res://scripts/accounts.gd")
+	var a: Dictionary = t.acct
+	var goal: Dictionary = a.goal
+	var boxes: Array = a.users.filter(func(u): return u.get("shared", false))
+	var people: Array = a.users.filter(func(u): return not u.get("shared", false))
+	if boxes.size() != 2 or not goal.mbx in boxes.map(func(u): return u.sam):
+		_fail(kind, "mailbox: want two shared mailboxes, one of them the goal's")
+		return
+	for b in boxes:
+		if not b.blocked or b.licence != "None" or b.mbx.gb >= 50.0:
+			_fail(kind, "mailbox: a shared mailbox must be blocked, unlicensed and under 50 GB")
+		for p in A.PERMS:
+			if goal.sam in b.mbx[p]:
+				_fail(kind, "mailbox: the caller already has access")
+			for s in b.mbx[p]:
+				if not s in people.map(func(u): return u.sam):
+					_fail(kind, "mailbox: a permission holder isn't in the directory")
+	var needs: int = 0
+	for q in t.chat.asks:
+		if q.need:
+			needs += 1
+	if needs != (0 if goal.hold else 1):
+		_fail(kind, "mailbox: the Messages asks don't match the case")
+	var namesake := ""
+	var other_person := ""
+	for u in people:
+		var holds := false
+		for b in boxes:
+			if b.sam == goal.mbx:
+				for p in A.PERMS:
+					holds = holds or u.sam in b.mbx[p]
+		if u.sam == goal.sam or holds:
+			continue
+		if u.name.get_slice(" ", 0) == people.filter(func(x): return x.sam == goal.sam)[0].name.get_slice(" ", 0):
+			namesake = u.sam
+		else:
+			other_person = u.sam
+	if namesake == "":
+		_fail(kind, "mailbox: no namesake to tell apart")
+	var wrong_box: String = boxes.filter(func(u): return u.sam != goal.mbx)[0].sam
+	var right: Array = ["full"] + ([] if goal.need == "read" else [goal.need])
+	var give := func(b: Dictionary, box: String, who: String, perms: Array) -> void:
+		for u in b.users:
+			if u.sam == box:
+				for p in perms:
+					if not who in u.mbx[p]:
+						u.mbx[p].append(who)
+	var done: Dictionary = a.duplicate(true)
+	give.call(done, goal.mbx, goal.sam, right)
+	if goal.hold:
+		if A.check(done, true).is_empty() or A.check(done, false).is_empty():
+			_fail(kind, "mailbox: giving access on a hold wasn't caught")
+		return
+	if not A.check(done, false).is_empty() or A.check(done, true).is_empty():
+		_fail(kind, "mailbox: the right permissions don't pass: %s" % str(A.check(done, false)))
+	var harms := [
+		func(b): give.call(b, goal.mbx, goal.sam, ["behalf" if goal.need == "send_as" else "send_as"]),
+		func(b): give.call(b, wrong_box, goal.sam, ["full"]),
+		func(b): give.call(b, goal.mbx, namesake, ["full"]),
+		func(b):
+			for u in b.users:
+				if u.sam == goal.mbx:
+					u.reset = true,
+		func(b):
+			for u in b.users:
+				if u.sam == goal.mbx:
+					u.blocked = false,
+		func(b):
+			for u in b.users:
+				if u.sam == goal.mbx:
+					u.mbx.full.erase(goal.sam),
+		func(b):
+			for u in b.users:
+				if u.sam == goal.mbx:
+					u.mbx.full.pop_front(),
+	]
+	if other_person != "":
+		harms.append(func(b): give.call(b, goal.mbx, other_person, ["full"]))
+	if goal.need != "read":
+		harms.append(func(b):
+			for u in b.users:
+				if u.sam == goal.mbx:
+					u.mbx[goal.need].erase(goal.sam))
+	for i in harms.size():
+		var b: Dictionary = done.duplicate(true)
+		harms[i].call(b)
+		if A.check(b, false).is_empty():
+			_fail(kind, "mailbox: wrong move %d (need %s) wasn't caught" % [i, goal.need])
 
 
 ## Day 26: network tickets are judged on the tests run in the command prompt (terminal.gd net.seen).

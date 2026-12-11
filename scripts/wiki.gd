@@ -55,18 +55,18 @@ func show_client(name: String) -> void:
 	UI.wrap(UI.label(top, "%s. Office hours %s." % [p.about, p.hours], 14, UI.TEXT))
 	UI.wrap(UI.label(top, "Managing Director: %s" % p.director, 14, UI.TEXT))
 
-	var own := _section("Data owners: who approves access to each share")
+	var own := _section("Data owners: who approves access to each share and team mailbox")
 	owners_head = own.get_child(0)
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 14)
 	grid.add_theme_constant_override("v_separation", 6)
 	own.add_child(grid)
-	for h in ["Share", "Owner", "Deputy"]:
+	for h in ["Data", "Owner", "Deputy"]:
 		UI.label(grid, h, 13, UI.MUTED)
 	for d in Tickets.DEPTS:
 		var o: Dictionary = p.owners[d]
-		UI.label(grid, "FS01\\%s" % d, 14, UI.ACCENT)
+		UI.label(grid, "FS01\\%s\n%s@" % [d, Tickets.MBX[d][0]], 14, UI.ACCENT)
 		UI.wrap(UI.label(grid, "%s\n%s" % [o.owner, o.owner_title], 14, UI.TEXT))
 		UI.wrap(UI.label(grid, "%s\n%s" % [o.deputy, o.deputy_title], 14, UI.TEXT))
 
