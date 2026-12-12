@@ -32,6 +32,7 @@ ABOUT = [
     "Every shift ends with a promotion review, so a run of good shifts takes you from Trainee to Service Delivery Manager, with a pay rise at each rank, and achievements mark the milestones along the way. "
     "Today's shift gives every player the same tickets each day, with its own board. "
     "Make a free account to save your career and climb the leaderboard.",
+    "A free field guide explains the real IT behind every ticket, from SPF, DKIM and DMARC to BitLocker keys and Autopilot.",
     "An AI makes one improvement to the game every day.",
 ]
 
@@ -92,7 +93,7 @@ def main() -> None:
     s = s.replace("</head>", "\n".join(head) + "\n</head>", 1)
     body = "".join("<p>%s</p>" % e(p) for p in ABOUT)
     nos = ('<noscript><h1>Helpdesk Hero</h1>%s<p>Turn on JavaScript to play. '
-           '<a href="/">About the game</a> · <a href="/days/">See every day\'s changes</a>.</p></noscript>' % body)
+           '<a href="/">About the game</a> · <a href="/guide.html">Field guide</a> · <a href="/days/">See every day\'s changes</a>.</p></noscript>' % body)
     s = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + "\n" + nos, s, count=1)
     page.write_text(s, encoding="utf-8")
 
@@ -102,11 +103,11 @@ def main() -> None:
         robots += "Sitemap: %s/sitemap.xml\n" % site
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         urls = "".join("<url><loc>%s%s</loc><lastmod>%s</lastmod><changefreq>daily</changefreq></url>" % (site, p, today)
-                       for p in ["/", "/play.html", "/days/", "/privacy.html"])
+                       for p in ["/", "/play.html", "/guide.html", "/days/", "/privacy.html"])
         (out / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
                                          '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">%s</urlset>\n' % urls)
     (out / "robots.txt").write_text(robots)
-    # Authorises Google AdSense for this site (ads appear only on content pages: welcome.py, days_index.py).
+    # Authorises Google AdSense for this site (ads appear only on content pages: welcome.py, guide.py, days_index.py).
     (out / "ads.txt").write_text("google.com, pub-1544955300869521, DIRECT, f08c47fec0942fa0\n")
     print("seo: %s, site=%s" % (page, site or "(none)"))
 

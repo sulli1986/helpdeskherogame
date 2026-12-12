@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the site's welcome page (/index.html) and privacy page (/privacy.html).
+"""Write the site's welcome page (/index.html), privacy page (/privacy.html) and field guide (/guide.html, tools/guide.py).
 Usage: welcome.py SITE_OUT_DIR
 
 The game itself lives at /play.html; the welcome page is what loads first at the site root. It's a
@@ -54,7 +54,7 @@ def page(title: str, desc: str, head_extra: str, body: str) -> str:
 {analytics_tags()}
 <style>{CSS}</style></head><body><main>
 {body}
-<footer><a href="/play.html">Play</a>·<a href="/days/">Every day so far</a>·<a href="/privacy.html">Privacy</a></footer>
+<footer><a href="/play.html">Play</a>·<a href="/guide.html">Field guide</a>·<a href="/days/">Every day so far</a>·<a href="/privacy.html">Privacy</a></footer>
 </main></body></html>
 """
 
@@ -78,6 +78,7 @@ def welcome(site: str) -> str:
 <span class="sub">Free · no download · play as a guest or make an account to save your career</span>
 </div>
 {today_card()}
+<section><h2>New to IT? Read the field guide</h2><p>Every ticket in the game is modelled on real service desk work. The <a href="/guide.html">field guide</a> explains each one: what's really going on (SPF, DKIM and DMARC, shared mailbox permissions, DNS forwarders, BitLocker keys, Autopilot and more), how you work it in the game, and the mistakes that cost you.</p></section>
 <section><h2>How it works</h2>{about}</section>
 <section><h2>How to play</h2><ul>
 <li>Tickets arrive in the queue, from P1 (most urgent, shortest SLA) to P4. Work the urgent ones first.</li>
@@ -91,6 +92,7 @@ def welcome(site: str) -> str:
 <li>Earn achievements along the way: close an urgent P1 ticket right, prove an internet fix from the caller's PC, finish a ticket that came back from hold, have a shift with no wrong calls or SLA breaches, close every kind of ticket at least once, and more. A banner shows each one as you earn it, your shift report lists the new ones, and the Achievements button on the title screen shows the full list with your progress. Only logged-in players keep them.</li>
 <li>Play Today's shift (the button under Start shift, or D) for a shift everyone plays with the same tickets in the same order, new each day (Perth time). Your first go each day goes on today's board once you finish it (quit part-way and that go still used up your place), ranked on what you earned before your rank's pay rise, so a Trainee and a Team Lead compete on equal pay. Play it again for practice: only the first go counts. When the game's daily update arrives, today's shift gets new tickets and a fresh board. Guests can play it too, but only logged-in players go on the board.</li>
 <li>Faster correct fixes pay more. Wrong calls and SLA breaches cost reputation; lose it all and the client walks.</li>
+<li>Want to know why a call is right? Tap Field guide under any ticket's result (or on the title screen) for the <a href="/guide.html">field guide</a>: the real IT behind each ticket type, how to work it in the game, and the mistakes that cost you.</li>
 <li>Press V in the game for what's new, M to mute.</li>
 </ul></section>"""
     head = "\n".join(['<meta name="description" content="%s">' % html.escape(DESC),
@@ -135,4 +137,6 @@ if __name__ == "__main__":
     site = site_url(os.environ.get("GAME_URL", ""))
     (out / "index.html").write_text(welcome(site), encoding="utf-8")
     (out / "privacy.html").write_text(privacy(site), encoding="utf-8")
-    print("welcome: wrote %s/index.html + privacy.html, site=%s" % (out, site or "(none)"))
+    from guide import guide  # the Field guide (tools/guide.py), on the same content-page shell
+    (out / "guide.html").write_text(guide(site), encoding="utf-8")
+    print("welcome: wrote %s/index.html + privacy.html + guide.html, site=%s" % (out, site or "(none)"))

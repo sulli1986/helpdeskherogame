@@ -55,14 +55,65 @@ func start(m: Node) -> void:
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# Day 34: shared mailbox access. From the first frame, a shift opening on the new ticket (the hook card sits over it)
-		[0.0, _start_shift],
+		# Day 35: the Field guide. A shift opens on a reported email; once it's dealt with, the result's
+		# Field guide link lights up, then the title screen shows its own Field guide button.
+		[0.0, _start_guide_shift],
 		[1.0, func() -> void:
 			_auto = true
 			_step_t = 0.4],
-		[9.0, _queue_mailbox],  # the next caller waits in the queue: approved by their team leader, so hold
+		[GUIDE_TITLE_AT, _show_guide_title],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
+
+
+const GUIDE_TITLE_AT := 19.0  # Day 35: back to the title screen and its Field guide button
+var _guide_stop := false      # Day 35: stop at the first result to show off its Field guide link
+
+
+## Day 35: a shift that opens on a reported phishing email (worked in the Mail Console).
+func _start_guide_shift() -> void:
+	main.title.visible = false
+	main.summary.visible = false
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about one ticket's result
+	desk.calls_on = false
+	desk.first_kind = "phish"
+	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
+	_guide_stop = true
+	desk.start(SEED)
+	desk.elapsed = 150.0
+	desk.solved = 3
+	desk.correct = 3
+	desk.cash = 760
+
+
+## Day 35: the result is up: light up its Field guide link (it opens /guide.html at this ticket's section).
+func _pulse_guide() -> void:
+	var b: Button = desk._guide_btn
+	b.visible = true  # web only in the game; the clip renders on desktop
+	b.flat = false
+	desk._scroll_to_feedback()
+	b.add_theme_stylebox_override("normal", main.UI.box(main.UI.ROW_SEL, 6, 8, main.UI.ACCENT))
+	b.pivot_offset = b.size / 2.0
+	var tw := create_tween().set_loops(6)
+	tw.tween_property(b, "modulate", Color(1.5, 1.5, 1.5), 0.45)
+	tw.tween_property(b, "modulate", Color.WHITE, 0.45)
+
+
+## Day 35: the title screen, logged in, with the Field guide button above How to play.
+func _show_guide_title() -> void:
+	_auto = false
+	desk.running = false
+	_show_menu()
+	var g: Button = main.title.guide_btn
+	g.visible = true  # web only in the game; the clip renders on desktop
+	g.flat = false
+	g.add_theme_stylebox_override("normal", main.UI.box(main.UI.ROW_SEL, 6, 8, main.UI.ACCENT))
+	await get_tree().process_frame
+	var sc := g.get_parent()
+	while sc and not sc is ScrollContainer:
+		sc = sc.get_parent()
+	if sc:
+		(sc as ScrollContainer).ensure_control_visible(g)
 
 
 ## Day 34: a second mailbox request arrives, approved by someone who can't approve it.
@@ -195,6 +246,11 @@ func _process(delta: float) -> void:
 	while _i < _timeline.size() and _t >= _timeline[_i][0]:
 		(_timeline[_i][1] as Callable).call()
 		_i += 1
+	if _guide_stop and _auto and desk._answered and desk._feedback.visible:  # Day 35
+		_guide_stop = false
+		_auto = false
+		_pulse_guide()
+
 	if not _auto:
 		return
 	if not desk.running:

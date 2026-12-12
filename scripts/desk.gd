@@ -170,6 +170,7 @@ var _compact := false          # phone portrait: queue and ticket are separate s
 var _view_queue := false       # compact only: showing the queue screen rather than the ticket
 var _back: Button              # compact only: "< Queue (n)" above the ticket
 var _next_btn: Button          # under the result: next ticket / next step
+var _guide_btn: Button         # under the result: this ticket kind's section of the Field guide (Day 35)
 var _tabs: HFlowContainer      # Toolbox tabs: Ticket, Messages, Accounts, Remote Control, Mail Console... (wrap on phones)
 var _tab_btns := {}            # tab name -> Button
 var _tab := "ticket"           # the tab on show; each ticket remembers its own in t.tab
@@ -808,6 +809,7 @@ func _link(i: int) -> void:
 	_next_btn.text = _next_hint()
 	_feedback.add_theme_stylebox_override("panel", UI.box(UI.GOOD.darkened(0.6), 8, 14))
 	_feedback.visible = true
+	_set_guide_link()
 	_scroll_to_feedback()
 	_update_senior()
 	_remove(current)
@@ -883,6 +885,7 @@ func _breach(t: Dictionary) -> void:
 		_next_btn.text = _next_hint()
 		_feedback.add_theme_stylebox_override("panel", UI.box(UI.BAD.darkened(0.6), 8, 14))
 		_feedback.visible = true
+		_set_guide_link()
 		_scroll_to_feedback()
 	elif t.id == current.get("id", -1):  # breached between steps: the next step is gone
 		_feedback_label.text = "SLA breached before you finished. The client escalated to their account manager."
@@ -1107,7 +1110,16 @@ func _show_feedback(ok: bool, pay: int, more := false) -> void:
 	_next_btn.text = _next_hint(more)
 	_feedback.add_theme_stylebox_override("panel", UI.box((UI.GOOD if ok else UI.BAD).darkened(0.6), 8, 14))
 	_feedback.visible = true
+	_set_guide_link()
 	_scroll_to_feedback()
+
+
+## The result panel's link to this ticket kind's section of the Field guide (opens in a new tab).
+func _set_guide_link() -> void:
+	var kind: String = current.get("kind", "")
+	var anchor: String = kind if UI.GUIDE_TOPICS.has(kind) else "basics"
+	_guide_btn.set_meta("anchor", anchor)
+	_guide_btn.text = "Field guide: the real IT behind %s  ›" % UI.GUIDE_TOPICS.get(anchor, "the service desk")
 
 
 func _next_hint(step := false) -> String:
@@ -1438,6 +1450,15 @@ func _build() -> void:
 	_next_btn.custom_minimum_size = Vector2(0, 50)
 	_next_btn.pressed.connect(next_ticket)
 	fcol.add_child(_next_btn)
+	_guide_btn = Button.new()
+	_guide_btn.flat = true
+	_guide_btn.focus_mode = Control.FOCUS_NONE
+	_guide_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_guide_btn.add_theme_font_size_override("font_size", 15)
+	_guide_btn.add_theme_color_override("font_color", UI.ACCENT)
+	_guide_btn.pressed.connect(func() -> void: UI.open_guide(_guide_btn.get_meta("anchor", "")))
+	_guide_btn.visible = OS.has_feature("web")  # it opens the site's /guide.html in a new tab
+	fcol.add_child(_guide_btn)
 	_feedback.mouse_filter = Control.MOUSE_FILTER_STOP
 	_feedback.gui_input.connect(func(e: InputEvent) -> void:
 		# Advance on a tap/click, not on a press that turns into a scroll (or a mouse wheel).

@@ -1,5 +1,9 @@
 # Changelog
 
+## Day 35 — 2026-12-13
+- New field guide: the real IT behind every ticket, from SPF, DKIM and DMARC to shared mailbox permissions, DNS forwarders, BitLocker keys and Autopilot
+- Finish a ticket and tap the Field guide link under the result: it opens that ticket's section in a new tab, with what's really going on, how to work it in the game, and the mistakes that cost you
+- It's on the title screen and the welcome page too, with a glossary of the terms the tickets use. New to IT? Read a section before you play that ticket
 ## Day 34 — 2026-12-12
 - Into the team inbox: a new Accounts ticket where a caller wants into their team's shared mailbox, like accounts@ or hr@
 - Check the Client Wiki first: the team mailboxes belong to the same data owners as the shares, so only the owner or their deputy can approve it. Then ask the caller what they'll do in it

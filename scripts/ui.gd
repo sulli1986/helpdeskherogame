@@ -74,3 +74,17 @@ static func theme() -> Theme:
 	t.set_stylebox("normal", "LineEdit", box(CONSOLE, 6, 10))
 	t.set_stylebox("focus", "LineEdit", box(CONSOLE, 6, 10, ACCENT))
 	return t
+
+
+## Day 35: the Field guide (/guide.html, written by tools/guide.py) in a new browser tab, at a
+## ticket kind's section. Web only: desktop and headless runs (tests, the clip) do nothing.
+const GUIDE_TOPICS := {"phish": "suspicious emails", "missing": "missing emails", "lockout": "lockouts",
+	"share": "share access", "mailbox": "shared mailboxes", "printer": "printers", "network": "internet outages",
+	"metoo": "outage callers", "licence": "licences", "leaver": "leavers", "mfa": "MFA attacks",
+	"bitlocker": "BitLocker keys", "driver": "drivers", "disk": "disk space", "laptop": "Autopilot laptops"}
+
+
+static func open_guide(anchor := "") -> void:
+	if OS.has_feature("web"):
+		var url := "/guide.html" + ("#" + anchor if anchor != "" else "")
+		JavaScriptBridge.eval("window.open(%s, '_blank')" % JSON.stringify(url), true)

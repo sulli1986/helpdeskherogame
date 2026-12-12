@@ -1,20 +1,20 @@
 {
- "day": 34,
+ "day": 35,
  "lines": [
   {
-   "text": "New today: get callers into their team's shared mailbox."
+   "text": "New today: a field guide to the real IT behind every ticket."
   },
   {
-   "text": "Check who approved it, then ask what they'll do in it.",
-   "at": 2.6
+   "text": "Deal with a reported email, then read the result.",
+   "at": 3.0
   },
   {
-   "text": "Full Access to read it. Send As, or Send on Behalf, to reply from it.",
-   "at": 10.0
+   "text": "Tap the field guide link to see what's really going on.",
+   "at": 11.4
   },
   {
-   "text": "No owner's approval? Change nothing, and hold.",
-   "at": 19.6
+   "text": "SPF and DMARC, shared mailboxes, BitLocker keys, and more.",
+   "at": 16.0
   }
  ]
 }
