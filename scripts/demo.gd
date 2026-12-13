@@ -55,14 +55,56 @@ func start(m: Node) -> void:
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# Day 35: the Field guide. A shift opens on a reported email; once it's dealt with, the result's
-		# Field guide link lights up, then the title screen shows its own Field guide button.
-		[0.0, _start_guide_shift],
+		# Day 36: locked out again. A shift opens on a caller who keeps getting locked out: read their
+		# Lockouts in Accounts (the caller computer is NPS01, the Wi-Fi), tell them to rejoin the Wi-Fi
+		# on their phone, unlock without a reset, and close it.
+		[0.0, _start_lockout_shift],
 		[1.0, func() -> void:
 			_auto = true
 			_step_t = 0.4],
-		[GUIDE_TITLE_AT, _show_guide_title],
 		[END_AT, func() -> void: get_tree().quit()],
+	]
+
+
+## Day 36: a shift that opens on a verified caller locked out again by their phone on the Wi-Fi.
+func _start_lockout_shift() -> void:
+	main.title.visible = false
+	main.summary.visible = false
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about one ticket
+	desk.calls_on = false
+	desk.gen_demo = {"lockout_again": true, "lockout_genuine": true, "lockout_exec": false, "lockout_src": "wifi"}
+	desk.first_kind = "lockout"
+	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
+	desk.start(SEED)
+	desk.elapsed = 150.0
+	desk.solved = 3
+	desk.correct = 3
+	desk.cash = 760
+
+
+## Day 36: verify the caller, read the Lockouts (NPS01: their phone on the Wi-Fi), ask what they use, tell
+## them to rejoin the Wi-Fi with the new password, then unlock (no reset) and close it as Done.
+func _plan_lockout(t: Dictionary) -> void:
+	var acc: Node = desk._accounts
+	var msgs: Node = desk._msgs
+	var goal: Dictionary = t.acct.goal
+	var tell := 0
+	for i in t.chat.asks.size():
+		if t.chat.asks[i].need:
+			tell = i
+	_plan = [
+		[desk.show_tab.bind("accounts"), 0.1],
+		[_scroll_to.bind(acc), 0.8],
+		[acc.select.bind(goal.sam), 0.1],
+		[_scroll_to.bind(acc._profile), 1.8],
+		[func() -> void: _scroll_to(acc.lock_head if acc.lock_head else acc), 4.4],
+		[desk.show_tab.bind("msgs"), 0.6],
+		[msgs.ask.bind(1), _messages_wait() - 0.6],
+		[msgs.ask.bind(tell), _messages_wait()],
+		[desk.show_tab.bind("accounts"), 0.1],
+		[_scroll_to.bind(acc._profile), 0.6],
+		[acc.unlock, 1.6],
+		[desk.answer.bind(0), RESULT_TIME + 6.0],
 	]
 
 
@@ -346,6 +388,9 @@ func _plan_accounts(t: Dictionary) -> void:
 		return
 	if t.acct.get("mailbox", false):  # Day 34: shared mailbox access
 		_plan_mailbox(t)
+		return
+	if t.acct.get("lockout", false) and t.has("chat") and not goal.hold:  # Day 36: locked out again
+		_plan_lockout(t)
 		return
 	if t.has("chat"):  # Day 19: ask the caller what the ticket leaves out, and wait for the reply
 		var msgs: Node = desk._msgs

@@ -1,20 +1,20 @@
 {
- "day": 35,
+ "day": 36,
  "lines": [
   {
-   "text": "New today: a field guide to the real IT behind every ticket."
+   "text": "Locked out again? Find what's still using the old password."
   },
   {
-   "text": "Deal with a reported email, then read the result.",
+   "text": "Check the caller, then read their lockouts: each names the computer behind it.",
    "at": 3.0
   },
   {
-   "text": "Tap the field guide link to see what's really going on.",
-   "at": 11.4
+   "text": "N P S zero one is the Wi-Fi. Their phone still has the old password.",
+   "at": 9.6
   },
   {
-   "text": "SPF and DMARC, shared mailboxes, BitLocker keys, and more.",
-   "at": 16.0
+   "text": "Tell them to rejoin the Wi-Fi, unlock, and no reset needed.",
+   "at": 15.0
   }
  ]
 }

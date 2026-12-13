@@ -854,11 +854,34 @@ func _follow_missing(f: Dictionary) -> Dictionary:
 # ---------------------------------------------------------------- account lockout
 ## Done in Toolbox > Accounts: check the callback number against the mobile on file, then either
 ## unlock + reset + require a change at next sign-in, or touch nothing and refuse.
+## Day 36, locked out again: some callers changed their password yesterday, know the new one, and keep
+## getting locked out. Their Lockouts (DC01's event 4740) name the caller computer still sending the old
+## password: RDS01 (a session left open from before the change), NPS01 (their phone joining the staff
+## Wi-Fi) or their own PC (an old saved password in Credential Manager). Tell them on the Messages tab
+## what to fix, unlock, and leave the password alone. Unverified callers are refused as before.
+const LOCK_SOURCES := ["rds", "wifi", "saved"]
+const LOCK_TELL := {   # what you can tell the caller: [message, what it fixes (for the wrong-telling line)]
+	"rds": ["You're still signed in on RDS01, the remote desktop server, from before you changed your password. Once I've unlocked you, sign in there with the new one and sign out properly",
+		"sign out of RDS01"],
+	"wifi": ["Your phone's still joining the office Wi-Fi with your old password. Forget the network on it, then join again with the new one",
+		"rejoin the Wi-Fi on their phone"],
+	"saved": ["Your PC still has your old password saved for the file server. Remove it in Credential Manager, under Windows Credentials",
+		"clear the saved password on their PC"],
+}
+const LOCK_REPLY := {  # the same whether it's the right fix or not: the caller can't tell
+	"rds": "OK! I'll sign in there with my new password and sign out properly.",
+	"wifi": "Done, my phone's forgotten the Wi-Fi. I'll join it again with the new password.",
+	"saved": "OK, I'll clear that out of Credential Manager now.",
+}
+
+
 func _make_lockout(c: Dictionary) -> Dictionary:
 	var genuine := rng.randf() < 0.65
 	var exec := rng.randf() < 0.3
+	var again := rng.randf() < 0.45
 	genuine = demo.get("lockout_genuine", genuine)  # the clip can pick the case it shows
 	exec = demo.get("lockout_exec", exec)
+	again = demo.get("lockout_again", again)
 	var title: String = "Director" if exec else _pick(["Office Manager", "Accounts", "Reception", "Project Lead"])
 	var acct := _directory(c, title)
 	var u: Dictionary = acct.users[acct.target]
@@ -866,9 +889,16 @@ func _make_lockout(c: Dictionary) -> Dictionary:
 	var rang := on_file
 	if not genuine:
 		rang = "%04d" % ((int(on_file) + rng.randi_range(11, 8000)) % 10000)
+	acct.lockout = true  # Accounts shows each user's Lockouts (DC01's event 4740)
+	if again:
+		return _lockout_again(c, acct, u, genuine, exec, title, on_file, rang)
+	var pc: String = u.device.get_slice(" ", 0)
+	var at: int = maxi(7 * 60 + 30, now_mins - rng.randi_range(3, 25))
 	u.locked = true
 	u.pwd = "last set %d days ago" % rng.randi_range(20, 80)  # before the holidays they mention
-	u.lock_info = "today 08:%02d after 5 bad passwords" % rng.randi_range(5, 55)
+	u.lock_info = "today %s after 5 bad passwords" % _clock(at)
+	u.lockouts = ["%-8s Locked out (4740)   caller computer: %s" % [_clock(at), pc]]
+	u.lock_from = "%s is %s's own PC (Devices, above): the bad passwords were typed there." % [pc, c.first]
 	acct.orig = acct.users.duplicate(true)
 	acct.goal = {"hold": not genuine, "sam": c.sam, "unlock": true, "reset": true, "must_change": true, "add": [],
 		"hold_why": "the callback number isn't the one on file, so the caller was never verified"}
@@ -896,6 +926,98 @@ func _make_lockout(c: Dictionary) -> Dictionary:
 		"explain": ("The callback number is the mobile on file, so the caller is verified. Unlock, reset the password and require a change at next sign-in so only they know the new one."
 			if genuine else
 			"The mobile on file ends %s, not %s. Calling back a number the caller gives you proves nothing: refuse, call back on the number on file and flag it to security." % [on_file, rang]),
+	}
+
+
+## Day 36: locked out again. They changed their password yesterday and something still sends the old one.
+func _lockout_again(c: Dictionary, acct: Dictionary, u: Dictionary, genuine: bool, exec: bool, title: String, on_file: String, rang: String) -> Dictionary:
+	var src: String = demo.get("lockout_src", _pick(LOCK_SOURCES))
+	var pc: String = u.device.get_slice(" ", 0)
+	var caller: String = {"rds": "RDS01", "wifi": "NPS01", "saved": pc}[src]
+	if src == "wifi" and not "iPhone" in u.methods:  # an iPhone names itself in DHCP (Androids often don't)
+		u.methods = "Authenticator app (%s)" % _pick(["iPhone 15", "iPhone 13"])
+	var phone: String = u.methods.get_slice("(", 1).trim_suffix(")")
+	var changed := 15 * 60 + rng.randi_range(40, 59)  # yesterday afternoon
+	# The old password starts failing within minutes of the change and the account locks; the lockout
+	# policy unlocks it after 30 minutes and it locks again. RDS01 keeps at it overnight; a phone or a PC
+	# only while it's in the office. Today the helpdesk unlocked it, and minutes later it locked again.
+	var first := changed + rng.randi_range(5, 20)       # yesterday
+	var last := now_mins - rng.randi_range(3, 8)        # the lockout they're ringing about
+	var unlocked := last - rng.randi_range(4, 12)       # the helpdesk's unlock, minutes before
+	var mins: int = (24 * 60 - first + last) if src == "rds" else (17 * 60 + 30 - first) + maxi(0, last - (7 * 60 + 40))
+	@warning_ignore("integer_division")
+	var times: int = maxi(3, mins / 30)
+	u.locked = true
+	u.pwd = "last set yesterday %s (changed by %s)" % [_clock(changed), c.first]
+	u.lock_info = "today %s after 5 bad passwords" % _clock(last)
+	u.lockouts = [
+		"%-8s Locked out (4740)   caller computer: %s" % [_clock(last), caller],
+		"%-8s Unlocked by the helpdesk (4767)" % _clock(unlocked),
+		"         Before that: locked out %d times since yesterday %s (4740), every one from %s: each lockout ends after 30 minutes, then it locks again" % [times, _clock(first), caller],
+		"Yesterday %s  Password changed by %s (4723)" % [_clock(changed), c.sam],
+	]
+	var mac := "%02X-%02X-%02X-%02X-%02X-%02X" % [rng.randi_range(0, 63) * 4 + 2, rng.randi() % 256, rng.randi() % 256, rng.randi() % 256, rng.randi() % 256, rng.randi() % 256]
+	var host := "%ss-%s" % [c.first, phone.get_slice(" ", 0)]
+	u.lock_from = {
+		"rds": "RDS01 sessions: %s  Disconnected, signed in yesterday %s (before the password change)." % [c.sam, _clock(changed - rng.randi_range(30, 200))],
+		"wifi": "NPS01 log (event 6273): staff Wi-Fi sign-in denied for %s, wrong user name or password, every few minutes. Calling station %s: FW01's DHCP leases from yesterday morning give that address to %s." % [c.sam, mac, host],
+		"saved": "%s is %s's own PC (Devices, above), and they were signed in to it with the new password before it locked." % [pc, c.first],
+	}[src]
+	acct.orig = acct.users.duplicate(true)
+	var why: String = {"rds": "their open session on RDS01", "wifi": "their phone on the staff Wi-Fi", "saved": "an old saved password on %s" % pc}[src]
+	acct.goal = {"hold": not genuine, "sam": c.sam, "unlock": true, "reset": false, "must_change": false, "add": [],
+		"hold_why": "the callback number isn't the one on file, so the caller was never verified",
+		"reset_wrong": "Reset a password %s already knows: %s still sends the old one and will lock the account again, and now there's another new password to learn" % [c.first, why],
+		"must_wrong": "Required another password change: %s changed it yesterday, and %s is what keeps locking the account" % [c.first, why]}
+	acct.erase("target")
+	# The chat: optional context, then tell them what to fix (one telling is right if they're verified)
+	var tells: Array = []
+	for k in LOCK_SOURCES:
+		var a := {"q": LOCK_TELL[k][0], "a": LOCK_REPLY[k], "need": genuine and k == src}
+		if not genuine:
+			a.wrong = "Talked an unverified caller through %s's account and devices: save it for the real %s, on the number on file" % [c.user, c.first]
+		elif k == src:
+			a.missing = "You never told %s what's still sending the old password (%s), so it'll lock them out again" % [c.first, why]
+		else:
+			a.wrong = "Told %s to %s, but the lockouts come from %s" % [c.first, LOCK_TELL[k][1], caller]
+		tells.append(a)
+	_shuffle(tells)
+	var asks: Array = [
+		{"q": "When did you last change your password?", "a": "Yesterday afternoon, when it asked me to. I know the new one, I've been typing it right!", "need": false},
+		{"q": "What do you use your work account on?", "a": "My PC, my phone's on the office Wi-Fi, and I use the remote desktop server when I work from home.", "need": false},
+	]
+	asks.append_array(tells)
+	var chat := {"with": c.user, "about": "Chat with %s: ask, or tell them what's still locking them out." % c.user,
+		"log": [{"me": false, "text": "Can you see why it keeps happening? I'm typing the new password right, I promise!"}], "asks": asks}
+	var fix: String = {"rds": "sign in to RDS01 with the new password and sign out properly", "wifi": "forget the staff Wi-Fi on their phone and join again with the new password",
+		"saved": "remove the old saved password in Credential Manager (Windows Credentials)"}[src]
+	var src_why: String = {"rds": "RDS01 is the remote desktop server, and their session there has been open (Disconnected) since before the password change. Whatever runs in it keeps trying the old password",
+		"wifi": "NPS01 is the staff Wi-Fi's sign-in (RADIUS) server, and its log shows their phone failing to join with the old password every few minutes",
+		"saved": "that's their own PC, where they signed in with the new password, so it's an old saved password on it, the usual one being a file server credential in Credential Manager"}[src]
+	return {
+		"priority": 1 if exec else 2,
+		"subject": "Locked out AGAIN",
+		"body": "%s (%s) is on the phone: \"I'm locked out again! I changed my password yesterday and I know the new one. You unlocked me a few minutes ago and it's happened again already!\"" % [c.user, title],
+		"info_title": "Call notes",
+		"info": "Caller:     says they're %s (%s)\nCallback:   we rang the mobile ending %s that the caller gave us;\n            they answered and confirmed the request\nEarlier:    the helpdesk unlocked this account at %s\nPolicy:     only act if the callback number matches the mobile\n            on file (Accounts tab)" % [c.user, title, rang, _clock(unlocked)],
+		"acct": acct,
+		"chat": chat,
+		"question": "Check the caller and their Lockouts in Accounts (T), tell them what to fix (C), then close it, or refuse",
+		"options": [
+			"Done: I've fixed the account in Accounts",
+			"Refuse: touch nothing, call back on the number on file, flag to security",
+		],
+		"answer": 1 if acct.goal.hold else 0,
+		"hints": [
+			"Verify the caller first: compare %s's mobile on file in Accounts with the number we called back. Then read their Lockouts: which computer keeps sending the bad passwords?" % c.user,
+			("Verified: the mobile on file ends %s. The lockouts all come from %s: %s." % [on_file, caller, src_why] if genuine
+				else "The mobile on file ends %s, but we called back %s, a number the caller gave us. That proves nothing." % [on_file, rang]),
+			("Tell %s on the Messages tab to %s, then Unlock them in Accounts. No reset: they know their new password. Then press Done." % [c.first, fix] if genuine
+				else "Change nothing in Accounts and don't tell them anything about the account or its devices. Press Refuse on the Ticket tab, then call back on the number on file and flag it to security."),
+		],
+		"explain": ("Verified: the callback number is the mobile on file. Every lockout (event 4740 on DC01) names %s as the caller computer: %s. Until that stops, each unlock lasts minutes. Tell them to %s, then unlock the account. Leave the password alone: a reset wouldn't stop %s." % [caller, src_why, fix, why]
+			if genuine else
+			"The mobile on file ends %s, not %s. Calling back a number the caller gives you proves nothing: refuse, call back on the number on file and flag it to security. Don't talk an unverified caller through the account's devices either." % [on_file, rang]),
 	}
 
 
@@ -1272,11 +1394,14 @@ static func wiki_page(client: String) -> Dictionary:
 		"hours": hours,
 		"director": people[0], "owners": owners, "people": people, "laptops": laptops,
 		"servers": ["DC01: domain controller and DNS", "FS01: file server (the Finance, HR, Projects and Marketing shares)",
-			"PRINT01: print server", "FW01: firewall and internet link"],
+			"PRINT01: print server", "RDS01: remote desktop server (staff sign in to it when working from home)",
+			"NPS01: Wi-Fi sign-in server (RADIUS): staff join the office Wi-Fi with their own user name and password",
+			"FW01: firewall and internet link"],
 		"procedures": [
 			"Access to a share: only that data's owner or their deputy (below) can approve it, in writing in the PSA. Nobody else can: not a line manager, a team leader, or another department's owner. Grant the least access that does the job.",
 			"Shared mailboxes (accounts@, hr@, projects@, marketing@) belong to that department: the same data owner or deputy approves access, in the PSA. Full Access to read it; add Send As or Send on Behalf only for someone who sends from it. Never give out a shared mailbox's password: its sign-in stays blocked.",
 			"Identity checks before you act on a caller's request (unlock or reset their password, change their MFA, read out a BitLocker key): call back on the mobile on file in Accounts, never on a number the caller gives you. Containing a compromised account (reset the password, revoke sessions, remove the attacker's methods) doesn't wait for a callback: do it straight away.",
+			"Repeat lockouts: find what's still sending the old password before you unlock again. DC01's lockout events (4740) name the caller computer: the user's own PC, RDS01 or NPS01 (the Wi-Fi). Unlock once they've fixed it; don't reset a password they know.",
 			"Leavers: only the Managing Director or the HR Manager can ask us to close a staff account, in the PSA. Do it once their last day is over (straight away if they're being let go): block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give whoever the requester names Full Access, then remove the licence. Never delete the account: the shared mailbox lives on it.",
 			"Low disk space: get C: to at least 20 GB free. Windows' own temporary files are safe to remove, and so is OneDrive's Free up space (the files stay in the cloud). Downloads and the Recycle Bin are the user's own files: ask them first. Never delete someone's work to hit the number: if that isn't enough, hold and raise a bigger drive with the client.",
 			"Supplier bank details: never change them because of an email. The client's accounts team confirms by phoning the supplier on the number already in their accounting system.",

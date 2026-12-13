@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 36 — 2026-12-14
+- Locked out again: a caller changed their password yesterday, knows the new one, and still keeps getting locked out. Find what's still using the old one
+- Open their account in Accounts and read the new Lockouts list: each lockout names the computer the bad passwords came from. RDS01 is a remote desktop session left open, NPS01 is their phone on the office Wi-Fi, and their own PC means an old saved password
+- Tell them what to fix on the Messages tab, then unlock them. Don't reset a password they already know, and verify the caller first as always: never talk an unverified caller through their account
+
 ## Day 35 — 2026-12-13
 - New field guide: the real IT behind every ticket, from SPF, DKIM and DMARC to shared mailbox permissions, DNS forwarders, BitLocker keys and Autopilot
 - Finish a ticket and tap the Field guide link under the result: it opens that ticket's section in a new tab, with what's really going on, how to work it in the game, and the mistakes that cost you

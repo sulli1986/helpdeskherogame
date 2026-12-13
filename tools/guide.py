@@ -137,7 +137,7 @@ SECTIONS = [
     },
     {
         "id": "lockout", "title": "Account lockouts and password resets",
-        "ticket": "Locked out of my account",
+        "ticket": "Locked out of my account / Locked out AGAIN",
         "real": [
             "A password reset over the phone is one of the most abused requests a service desk gets: an attacker "
             "who can talk the desk into resetting a director's password owns their mailbox. So the caller is "
@@ -146,14 +146,25 @@ SECTIONS = [
             "Once verified, unlock the account, set a temporary password and require a change at next sign-in, so "
             "only the user ever knows the real one. Many organisations reduce these calls with self-service "
             "password reset, but the verification rule for the calls that do come in stays the same.",
+            "The other classic is the user who keeps getting locked out after changing their password. They know "
+            "the new one: something else is still trying the old one, and a few bad attempts lock the account "
+            "again minutes after every unlock. Each lockout logs event 4740 on a domain controller, and its Caller "
+            "Computer Name says where the bad passwords came from: a remote desktop session left open from before "
+            "the change, a phone joining Wi-Fi that signs in with the user's own password (the Wi-Fi's RADIUS "
+            "server, NPS, shows up as the caller, and its event 6273 gives the device's Wi-Fi address), or an old password saved "
+            "in Credential Manager or a mapped drive on their PC. Fix that, then unlock. Resetting the password "
+            "again changes nothing for the device that's still using the old one.",
         ],
         "game": [
             "In Accounts, open the caller's account (watch for a colleague with the same first name) and compare the mobile on file with the number we called back.",
             "Verified: Unlock, Reset password and tick Require change at next sign-in, then Done.",
-            "Not verified: change nothing and Refuse. Call back on the number on file and flag it to security.",
+            "Locked out again after changing their password? Read their Lockouts in Accounts: the caller computer is RDS01 (their old session), NPS01 (their phone on the Wi-Fi) or their own PC (an old saved password). Tell them what to fix on the Messages tab, Unlock, and leave the password alone.",
+            "Not verified: change nothing and Refuse. Call back on the number on file and flag it to security. Don't talk an unverified caller through the account's devices either.",
         ],
         "avoid": [
             "Being rushed. \"I've got a meeting in ten minutes\" is exactly what a social engineer says too.",
+            "Resetting the password of someone who's locked out again: they know it, and the old one is still coming from somewhere.",
+            "Telling them to fix the wrong device. Only the caller computer in the lockout events says which one it is.",
         ],
     },
     {
@@ -442,6 +453,8 @@ GLOSSARY = [
     ("DNS forwarder", "Where a domain controller sends lookups for names outside the organisation."),
     ("BitLocker", "Windows drive encryption. Its recovery key is identified by a key ID shown on the recovery screen."),
     ("Autopilot", "Windows' self-service laptop setup: register the hardware hash and group tag, and the laptop configures itself."),
+    ("Account lockout", "After too many wrong passwords the domain locks the account for a while, or until the helpdesk unlocks it. Event 4740 records each lockout and the computer the bad passwords came from."),
+    ("RADIUS / NPS", "RADIUS is how Wi-Fi (and VPNs) check a user name and password against the directory; NPS is the Windows Server role that does it."),
     ("Least privilege", "Giving each person only the access their job needs, and nothing more."),
 ]
 

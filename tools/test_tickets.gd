@@ -488,6 +488,8 @@ func _check_acct(kind: String, t: Dictionary) -> void:
 				u.licence = a.goal.licence
 		if not A.check(b, false).is_empty() or A.check(b, true).is_empty():
 			_fail(kind, "solved directory doesn't pass: %s" % str(A.check(b, false)))
+	if a.get("lockout", false):
+		_check_lockout(kind, t)
 	if a.get("security", false):
 		_check_security(kind, a)
 	if a.get("bitlocker", false):
@@ -1344,3 +1346,49 @@ func _test_me_too(g) -> void:
 		seen[home] = true
 	if seen.size() < 2:
 		_fail("metoo", "never both an office and a home caller")
+
+
+## Day 36: lockouts. Every locked user shows where it came from; a repeat lockout (chat) has one right
+## telling when the caller is verified (none when they aren't), a reset or forced change is caught, and
+## the right telling plus an unlock passes while a wrong one doesn't.
+func _check_lockout(kind: String, t: Dictionary) -> void:
+	var A = load("res://scripts/accounts.gd")
+	var M = load("res://scripts/messages.gd")
+	var a: Dictionary = t.acct
+	var u: Dictionary = A._user_in(a.users, a.goal.sam)
+	if u.get("lockouts", []).is_empty() or str(u.get("lock_from", "")).strip_edges() == "":
+		_fail(kind, "lockout: no Lockouts or caller computer on the locked user")
+		return
+	if not t.has("chat"):
+		return
+	var needs: Array = t.chat.asks.filter(func(x): return x.get("need", false))
+	if needs.size() != (0 if a.goal.hold else 1):
+		_fail(kind, "lockout again: %d needed tellings" % needs.size())
+		return
+	if a.goal.hold:
+		var c: Dictionary = t.chat.duplicate(true)
+		for x in c.asks:
+			x.asked = true
+			x.heard = true
+		if M.check(c).is_empty():
+			_fail(kind, "lockout again: telling an unverified caller wasn't caught")
+		return
+	var caller: String = u.lockouts[0].get_slice("caller computer: ", 1)
+	var want: String = {"RDS01": "RDS01", "NPS01": "Wi-Fi"}.get(caller, "Credential Manager")
+	if not want in needs[0].q:
+		_fail(kind, "lockout again: the right telling doesn't match caller computer %s" % caller)
+	for i in t.chat.asks.size():  # each telling on its own (plus an unlock): only the right one passes
+		var x: Dictionary = t.chat.asks[i]
+		if not (x.get("need", false) or x.has("wrong")):
+			continue
+		var c: Dictionary = t.chat.duplicate(true)
+		c.asks[i].asked = true
+		c.asks[i].heard = true
+		if M.check(c).is_empty() != x.get("need", false):
+			_fail(kind, "lockout again: telling '%s' judged wrongly" % x.q.left(30))
+	var b: Dictionary = a.duplicate(true)
+	var bu: Dictionary = A._user_in(b.users, a.goal.sam)
+	bu.locked = false
+	bu.reset = true
+	if A.check(b, false).is_empty():
+		_fail(kind, "lockout again: a reset wasn't caught")

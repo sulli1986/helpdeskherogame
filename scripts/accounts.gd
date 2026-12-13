@@ -25,6 +25,9 @@ extends VBoxContainer
 ##   blocked: true, licence "None") whose mbx = {type: "Shared", gb, full, send_as, behalf: [sam]}.
 ##   goal.mbx = the mailbox the caller (goal.sam) wants, goal.need = "read" / "send_as" / "behalf".
 ##   check_mailbox() judges these tickets.
+## acct.lockout (lockout tickets, Day 36): the locked user also has lockouts: [String] (DC01's event 4740,
+##   newest first) and lock_from (what the caller computer is). goal.reset_wrong / goal.must_wrong replace
+##   the usual line when a reset or a forced change is wrong (locked out again by an old password somewhere).
 
 signal changed
 
@@ -49,6 +52,7 @@ var sec_log: Control      # the sign-in log box (the demo scrolls to it)
 var dev_head: Control     # BitLocker tickets: the Devices heading (the demo scrolls to it)
 var off_head: Control     # leaver tickets: the Offboarding heading (the demo scrolls to it)
 var mbx_head: Control     # leaver tickets: the Mailbox heading (the demo scrolls to it)
+var lock_head: Control    # lockout tickets: the Lockouts heading (the demo scrolls to it)
 var perm_rows := {}       # shared mailbox tickets: sam -> that person's permissions row (the demo scrolls to it)
 var _client := ""
 var _arm_delete := ""     # leaver tickets: the user whose Delete button is waiting for a second press
@@ -336,9 +340,9 @@ static func check(a: Dictionary, held: bool) -> Array:
 			if not g in u.groups:
 				out.append("Removed them from %s" % g)
 		if u.reset and not o.reset and not goal.reset:
-			out.append("Reset a password nobody asked to reset")
+			out.append(goal.get("reset_wrong", "Reset a password nobody asked to reset"))
 		if u.must_change and not o.must_change and not goal.must_change:
-			out.append("Turned on a password change nobody asked for")
+			out.append(goal.get("must_wrong", "Turned on a password change nobody asked for"))
 		if u.licence != o.licence and not goal.has("licence"):
 			out.append("Changed their licence: nobody asked for that")
 		for m in o.get("auth", []):
@@ -631,6 +635,7 @@ func _refresh() -> void:
 	dev_head = null
 	off_head = null
 	mbx_head = null
+	lock_head = null
 	perm_rows = {}
 	_lic_head.visible = acct.has("skus")
 	_lic.visible = acct.has("skus")
@@ -689,6 +694,8 @@ func _refresh() -> void:
 		_build_devices(u)
 	if acct.get("leaver", false):
 		_build_leaver(u)
+	if acct.get("lockout", false):
+		_build_lockouts(u)
 	for g in acct.groups:
 		var cb := CheckBox.new()
 		cb.text = g
@@ -698,6 +705,20 @@ func _refresh() -> void:
 		cb.custom_minimum_size = Vector2(0, 44 if touch else 30)
 		cb.toggled.connect(func(on: bool) -> void: set_group(g, on))
 		_groups.add_child(cb)
+
+
+## Lockout tickets (Day 36): the account's lockouts from DC01's Security log (event 4740), each naming
+## the caller computer the bad passwords came from, and what that computer is.
+func _build_lockouts(u: Dictionary) -> void:
+	lock_head = UI.label(_sec, "Lockout history (DC01 Security log, newest first)", 13, UI.MUTED)
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", UI.box(UI.CONSOLE, 6, 10))
+	_sec.add_child(box)
+	var lines: Array = u.get("lockouts", [])
+	var lg := UI.wrap(UI.label(box, "\n".join(lines) if not lines.is_empty() else "No lockouts in the last 7 days.", 13, Color("b8f5c8")))
+	lg.add_theme_font_override("font", UI.mono())
+	if u.get("lock_from", "") != "":
+		UI.wrap(UI.label(_sec, "Caller computer: %s" % u.lock_from, 13, UI.TEXT))
 
 
 ## MFA tickets: what Entra and Exchange show for this user, each item with its own action.
