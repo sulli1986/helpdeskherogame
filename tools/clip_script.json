@@ -1,20 +1,20 @@
 {
- "day": 36,
+ "day": 37,
  "lines": [
   {
-   "text": "Locked out again? Find what's still using the old password."
+   "text": "Lost your phone? Lock it down before anyone else gets in."
   },
   {
-   "text": "Check the caller, then read their lockouts: each names the computer behind it.",
+   "text": "Their mobile's gone, so check the desk phone we rang matches the one on file.",
    "at": 3.0
   },
   {
-   "text": "N P S zero one is the Wi-Fi. Their phone still has the old password.",
-   "at": 9.6
+   "text": "A company phone gets wiped. Their own phone is only retired, so their photos stay.",
+   "at": 10.5
   },
   {
-   "text": "Tell them to rejoin the Wi-Fi, unlock, and no reset needed.",
-   "at": 15.0
+   "text": "Sign them out, drop the old Authenticator, and give a one-time pass for the new phone.",
+   "at": 16.0
   }
  ]
 }

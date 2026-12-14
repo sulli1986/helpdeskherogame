@@ -55,15 +55,59 @@ func start(m: Node) -> void:
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# Day 36: locked out again. A shift opens on a caller who keeps getting locked out: read their
-		# Lockouts in Accounts (the caller computer is NPS01, the Wi-Fi), tell them to rejoin the Wi-Fi
-		# on their phone, unlock without a reset, and close it.
-		[0.0, _start_lockout_shift],
+		# Day 37: lost phone. A shift opens on a verified caller whose company phone is gone: check the desk
+		# phone on file, ask which phone and whether the new one's here, then wipe it, revoke sessions,
+		# remove its Authenticator, issue a Temporary Access Pass, and close it.
+		[0.0, _start_phone_shift],
 		[1.0, func() -> void:
 			_auto = true
 			_step_t = 0.4],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
+
+
+## Day 37: a shift that opens on a verified caller who lost their only phone, a company one, and has the new one.
+func _start_phone_shift() -> void:
+	main.title.visible = false
+	main.summary.visible = false
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about one ticket
+	desk.calls_on = false
+	desk.gen_demo = {"phone_genuine": true, "phone_two": false, "phone_corp": true, "phone_new": true}
+	desk.first_kind = "phone"
+	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
+	desk.start(SEED)
+	desk.elapsed = 150.0
+	desk.solved = 3
+	desk.correct = 3
+	desk.cash = 760
+
+
+## Day 37: check the desk phone, ask which phone and about the new one, then wipe the lost phone, sign
+## them out everywhere, remove its Authenticator, issue a Temporary Access Pass, and close it as Done.
+func _plan_phone(t: Dictionary) -> void:
+	var acc: Node = desk._accounts
+	var msgs: Node = desk._msgs
+	var goal: Dictionary = t.acct.goal
+	var wait: float = preload("res://scripts/messages.gd").REPLY_DELAY + 1.4
+	_plan = [
+		[desk.show_tab.bind("accounts"), 0.1],
+		[_scroll_to.bind(acc), 0.6],
+		[acc.select.bind(goal.sam), 0.1],
+		[_scroll_to.bind(acc._profile), 2.2],
+		[desk.show_tab.bind("msgs"), 0.5],
+		[msgs.ask.bind(0), wait + 0.6],
+		[msgs.ask.bind(1), wait],
+		[desk.show_tab.bind("accounts"), 0.1],
+		[func() -> void: _scroll_to(acc.mdm_head if acc.mdm_head else acc), 1.6],
+		[acc.device_action.bind(goal.lost, goal.act), 1.6],
+		[acc.revoke_sessions, 1.2],
+		[func() -> void: _scroll_to(acc.auth_head if acc.auth_head else acc), 0.6],
+	]
+	for id in goal.remove:
+		_plan.append([acc.remove_method.bind(id), 1.2])
+	if goal.tap:
+		_plan.append([acc.issue_tap, 1.8])
+	_plan.append([desk.answer.bind(0), RESULT_TIME + 6.0])
 
 
 ## Day 36: a shift that opens on a verified caller locked out again by their phone on the Wi-Fi.
@@ -388,6 +432,9 @@ func _plan_accounts(t: Dictionary) -> void:
 		return
 	if t.acct.get("mailbox", false):  # Day 34: shared mailbox access
 		_plan_mailbox(t)
+		return
+	if t.acct.get("phone", false) and not goal.hold:  # Day 37: lost phone
+		_plan_phone(t)
 		return
 	if t.acct.get("lockout", false) and t.has("chat") and not goal.hold:  # Day 36: locked out again
 		_plan_lockout(t)

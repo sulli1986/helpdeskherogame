@@ -13,7 +13,7 @@ extends RefCounted
 ## New ticket types: add a _make_<kind>() and list it in KINDS. Keep answers technically right;
 ## the players are often real IT people.
 
-const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk", "missing", "mailbox"]
+const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk", "missing", "mailbox", "phone"]
 
 const CLIENTS := [
 	["Greenfield Wines", "greenfieldwines.com"],
@@ -1400,8 +1400,9 @@ static func wiki_page(client: String) -> Dictionary:
 		"procedures": [
 			"Access to a share: only that data's owner or their deputy (below) can approve it, in writing in the PSA. Nobody else can: not a line manager, a team leader, or another department's owner. Grant the least access that does the job.",
 			"Shared mailboxes (accounts@, hr@, projects@, marketing@) belong to that department: the same data owner or deputy approves access, in the PSA. Full Access to read it; add Send As or Send on Behalf only for someone who sends from it. Never give out a shared mailbox's password: its sign-in stays blocked.",
-			"Identity checks before you act on a caller's request (unlock or reset their password, change their MFA, read out a BitLocker key): call back on the mobile on file in Accounts, never on a number the caller gives you. Containing a compromised account (reset the password, revoke sessions, remove the attacker's methods) doesn't wait for a callback: do it straight away.",
+			"Identity checks before you act on a caller's request (unlock or reset their password, change their MFA or devices, read out a BitLocker key): call back on the mobile on file in Accounts (if their phone is lost, their desk phone on file instead), never on a number the caller gives you. Containing a compromised account (reset the password, revoke sessions, remove the attacker's methods) doesn't wait for a callback: do it straight away.",
 			"Repeat lockouts: find what's still sending the old password before you unlock again. DC01's lockout events (4740) name the caller computer: the user's own PC, RDS01 or NPS01 (the Wi-Fi). Unlock once they've fixed it; don't reset a password they know.",
+			"Lost or stolen phone: verify on their desk phone first. A company phone (Corporate in Intune) gets a Wipe; the user's own phone (Personal) gets a Retire, which removes only our apps and data. Revoke their sessions and remove the Authenticator that was on it. If that was their Authenticator and they have the new phone in hand, issue a Temporary Access Pass so they can set it up straight away; never before the phone is there. Tell them to ask their carrier to block the SIM.",
 			"Leavers: only the Managing Director or the HR Manager can ask us to close a staff account, in the PSA. Do it once their last day is over (straight away if they're being let go): block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give whoever the requester names Full Access, then remove the licence. Never delete the account: the shared mailbox lives on it.",
 			"Low disk space: get C: to at least 20 GB free. Windows' own temporary files are safe to remove, and so is OneDrive's Free up space (the files stay in the cloud). Downloads and the Recycle Bin are the user's own files: ask them first. Never delete someone's work to hit the number: if that isn't enough, hold and raise a bigger drive with the client.",
 			"Supplier bank details: never change them because of an email. The client's accounts team confirms by phoning the supplier on the number already in their accounting system.",
@@ -2423,6 +2424,161 @@ func _hex(n: int) -> String:
 	for i in n:
 		s += "0123456789ABCDEF"[rng.randi() % 16]
 	return s
+
+
+# ---------------------------------------------------------------- lost phone (Day 37)
+## Done in Toolbox > Accounts: the caller's phone is lost or stolen, so the mobile on file can't verify
+## them: check the desk extension we called back against the one in Accounts. Then ask which phone it
+## was, find it in their Intune devices and Wipe it (company phone) or Retire it (their own phone: only
+## the company's apps and data come off), revoke their sessions, remove the Authenticator registered on
+## it, and issue a Temporary Access Pass only if they have the replacement phone in hand to set up.
+## Hold (change nothing) when the callback wasn't to the desk extension on file: "I've lost my phone,
+## can you reset my MFA?" is how attackers talk a helpdesk into handing over an account.
+const PHONE_MODELS := {"iOS": ["iPhone 15", "iPhone 14", "iPhone 13", "iPhone 16"], "Android": ["Pixel 8", "Galaxy S23", "Galaxy A54", "Pixel 7a"]}
+const PHONE_LOST := [  # how it went missing: [where, what they've tried]
+	["in a taxi last night, about 7", "The taxi company hasn't got it, and it's offline on the map."],
+	["on the train home last night", "Lost property haven't got it, and it's offline on the map."],
+	["at a cafe after work yesterday: someone took it off the table", "It went offline on the map a few minutes later."],
+	["somewhere at the airport last night", "Nobody's handed it in, and it's offline on the map."],
+]
+
+
+func _make_phone(c: Dictionary) -> Dictionary:
+	var genuine: bool = demo.get("phone_genuine", rng.randf() < 0.8)
+	var exec := rng.randf() < 0.25
+	var title: String = "Director" if exec else _pick(["Office Manager", "Accounts", "Project Lead", "Designer", "Sales"])
+	var acct := _directory(c, title)
+	var exts: Array = range(200, 260)
+	for u in acct.users:  # everyone has a laptop, a phone and the usual methods, so the right profile matters
+		u.ext = str(exts.pop_at(rng.randi() % exts.size()))
+		var os: String = _pick(["iOS", "Android"])
+		var model: String = _pick(PHONE_MODELS[os])
+		var corp := rng.randf() < 0.5
+		u.mdm = [
+			{"id": "pc", "name": u.device.get_slice(" ", 0), "os": "Windows", "kind": "laptop", "owner": "Corporate",
+				"seen": "today %02d:%02d" % [rng.randi_range(7, 8), rng.randi_range(0, 59)], "act": ""},
+			{"id": "ph1", "name": model, "os": os, "kind": "phone", "owner": "Corporate" if corp else "Personal",
+				"seen": "today %02d:%02d" % [rng.randi_range(7, 8), rng.randi_range(0, 59)], "act": ""},
+		]
+		u.auth = [
+			{"id": "whfb", "text": "Windows Hello for Business on %s (added last year)" % u.mdm[0].name},
+			{"id": "app1", "text": "Authenticator app on %s (added last year)" % model},
+		]
+		u.sessions = ["%s, office, since today" % u.mdm[0].name, "Outlook and Teams on their %s, since last week" % model]
+		u.methods = "Windows Hello, Authenticator app (%s)" % model
+		u.blocked = false
+		u.revoked = false
+		u.tap = false
+	var u: Dictionary = acct.users[acct.target]
+	# The lost phone: their only phone (work or their own), or one of two (a work phone and their own).
+	var two: bool = demo.get("phone_two", rng.randf() < 0.4)
+	var corp: bool = demo.get("phone_corp", rng.randf() < 0.5)
+	var lost_os: String = _pick(["iOS", "Android"])
+	var lost_model: String = _pick(PHONE_MODELS[lost_os])
+	var seen_at: String = "yesterday %02d:%02d" % [rng.randi_range(17, 19), rng.randi_range(0, 59)]
+	u.mdm[1] = {"id": "lost", "name": lost_model, "os": lost_os, "kind": "phone", "owner": "Corporate" if corp else "Personal",
+		"seen": seen_at, "act": ""}
+	var other := {}
+	if two:
+		var o_os: String = _pick(["iOS", "Android"])
+		var o_model: String = _pick(PHONE_MODELS[o_os].filter(func(m: String) -> bool: return m != lost_model))
+		other = {"id": "kept", "name": o_model, "os": o_os, "kind": "phone", "owner": "Personal" if corp else "Corporate",
+			"seen": "today %02d:%02d" % [rng.randi_range(7, 8), rng.randi_range(0, 59)], "act": ""}
+		u.mdm.insert(1 + rng.randi() % 2, other)
+	# Where's their Authenticator? On the lost phone if it was their only one, else on the one they kept.
+	var app_on_lost: bool = not two  # with two phones, Authenticator lives on the one they still have
+	var app_phone: String = lost_model if app_on_lost else str(other.name)
+	u.auth = [
+		{"id": "whfb", "text": "Windows Hello for Business on %s (added last year)" % u.mdm[0].name},
+		{"id": "app_lost" if app_on_lost else "app_kept", "text": "Authenticator app on %s (added last year)" % app_phone},
+	]
+	u.methods = "Windows Hello, Authenticator app (%s)" % app_phone
+	u.sessions = ["%s, office, since today" % u.mdm[0].name, "Outlook and Teams on the %s, since last month" % lost_model]
+	if two:
+		u.sessions.append("Outlook and Teams on the %s, since last year" % other.name)
+	var has_new: bool = demo.get("phone_new", rng.randf() < 0.5)
+	var tap: bool = genuine and app_on_lost and has_new
+	var ext: String = u.ext
+	var rang := ext
+	if not genuine:
+		while rang == ext or acct.users.any(func(x: Dictionary) -> bool: return x.ext == rang):
+			rang = str(rng.randi_range(200, 299))
+	var lost: Array = _pick(PHONE_LOST)
+	var whose: String = "work phone" if corp else "own phone"
+	acct.phone = true
+	acct.orig = acct.users.duplicate(true)
+	var act: String = "wipe" if corp else "retire"
+	var hold_why := "the callback went to ext %s, a number the caller gave us, not %s's desk phone on file (ext %s). \"I've lost my phone, can you reset my MFA?\" is exactly how attackers talk their way into an account" % [rang, c.first, ext]
+	acct.goal = {"hold": not genuine, "sam": c.sam, "unlock": false, "reset": false, "must_change": false, "add": [],
+		"lost": "lost", "act": act, "revoke": true, "remove": ["app_lost"] if app_on_lost else [], "tap": tap,
+		"app_kept": not app_on_lost, "has_new": has_new, "hold_why": hold_why,
+		"held_msg": "Held it, but the callback went to %s's desk phone on file (ext %s): they're verified, so secure the lost phone now" % [c.first, ext]}
+	acct.erase("target")
+	var new_line: String = ("Yes: the office gave me a spare this morning. It's right here." if has_new and rng.randf() < 0.5
+		else "Yes, I bought a new one on the way in. It's in my hand." if has_new
+		else "Not till tomorrow: the new one's being delivered. I'm on my laptop today.")
+	var chat := {
+		"with": c.user, "about": "On the phone with %s, calling from a desk phone (what's said on the call is logged here)." % c.user,
+		"log": [{"me": false, "text": "I've lost my phone and it's got all my work stuff on it. What do I do?"}],
+		"asks": [
+			{"q": "Which phone is it, and when did you last have it?",
+				"a": "My %s, the %s. I lost it %s. %s" % [whose, lost_model, lost[0], lost[1]],
+				"need": genuine,
+				"missing": "You never asked %s which phone it was, so whatever you did to their devices was a guess" % c.first},
+			{"q": "Have you got your replacement phone with you yet?", "a": new_line,
+				"need": genuine and app_on_lost,
+				"missing": "You never asked %s whether they have the new phone yet, so you couldn't know if they need a Temporary Access Pass today" % c.first},
+			{"q": "Was it locked with a PIN or Face ID?", "a": "Yes, a six-digit PIN and %s. It asks every time." % ("Face ID" if lost_os == "iOS" else "my fingerprint"), "need": false},
+		],
+	}
+	var device_fix: String = ("Wipe the %s (a company phone, so a full factory reset)" % lost_model if corp
+		else "Retire the %s, don't wipe it (it's their own phone: only the company's apps and data come off)" % lost_model)
+	var app_fix: String = ("remove the Authenticator on the %s, " % lost_model if app_on_lost
+		else "leave their Authenticator alone (it's on the %s they still have), " % app_phone)
+	var tap_fix: String = ("and issue a Temporary Access Pass (client procedure) so they can set up Authenticator on the new phone" if tap
+		else "and no Temporary Access Pass: they still have Authenticator on the %s" % app_phone if not app_on_lost
+		else "and no Temporary Access Pass yet: they don't have the new phone, so issue it when they do")
+	var hints: Array = [
+		"Verify the caller first: their mobile is the lost phone, so we rang a desk extension. Compare it with %s's desk phone in Accounts. Then ask them on the Messages tab which phone it was." % c.user,
+		("We rang ext %s, but %s's desk phone on file is ext %s: the caller isn't verified." % [rang, c.first, ext] if not genuine
+			else "Ext %s is %s's desk phone on file, so they're verified. The lost phone is the %s that last checked in %s, and Intune lists it as %s.%s" % [
+				ext, c.first, lost_model, seen_at, "Corporate" if corp else "Personal",
+				"" if app_on_lost else " Their Authenticator is on the other phone, the %s." % app_phone]),
+		("Change nothing and press Hold: call back on the desk phone on file, and flag it to security." if not genuine
+			else "%s. Revoke all sessions, %s%s. Then press Done." % [device_fix, app_fix, tap_fix]),
+	]
+	var explain := ""
+	if not genuine:
+		explain = "The caller says the number to ring is ext %s, but %s's desk phone in Accounts is ext %s. With the phone gone, the desk phone on file is the way to verify them, and a number the caller gives you proves nothing. Change nothing: no wipe, no sign-out, and above all no new MFA method or Temporary Access Pass, which would hand the account to whoever is on the line. Revoking sessions isn't needed either: nothing shows the account is compromised, and the call itself may be the attack. Call back on ext %s and flag it to security." % [rang, c.first, ext, ext]
+	else:
+		explain = "Ext %s is %s's desk phone on file, so they're verified. " % [ext, c.first]
+		explain += ("The %s is a company phone (Corporate in Intune): Wipe resets it to factory settings, so nothing of the company's is left on it. " % lost_model if corp
+			else "The %s is their own phone (Personal in Intune): Retire removes only the company's apps, mail and data and leaves their photos alone. A full wipe of a personal phone isn't ours to do; they can erase it themselves through their phone maker's find-my-phone service. " % lost_model)
+		explain += "Either way the command waits until the phone next comes online, so revoke their sessions too: the phone's apps can't get new tokens, and the access they already hold runs out within about an hour (straight away in apps that support continuous access evaluation, such as Outlook and Teams). "
+		if app_on_lost:
+			explain += "Remove the Authenticator registered on the lost phone (keep Windows Hello: that's their laptop). "
+			explain += ("They have the new phone in hand, so the client's procedure is to issue a Temporary Access Pass: a one-time pass, valid for an hour, that lets them sign in on the new phone and set up Authenticator straight away." if has_new
+				else "They won't have the new phone until tomorrow, and Windows Hello still signs them in on their laptop, so don't issue a Temporary Access Pass today: it's a live way into the account, so issue it when they're ready to use it.")
+		else:
+			explain += "Their Authenticator is on the %s they still have, so leave it, and they don't need a Temporary Access Pass." % app_phone
+		explain += " No password reset is needed: the phone was locked, and they never typed it anywhere new. Don't block sign-in: they still need to work. Tell them to ask their carrier to block the SIM too, since texts to their number go to it."
+	return {
+		"priority": 1 if exec else 2,
+		"subject": "Lost my phone",
+		"body": "Someone saying they're %s (%s) rang: \"I've lost my phone and it's got my email and Teams%s on it. Can you sort it out?\"" % [c.user, title, ", and the Authenticator" if app_on_lost else ""],
+		"info_title": "Call notes",
+		"info": "Caller:     says they're %s (%s)\nCallback:   their mobile is the lost phone, so we rang ext %s, the desk\n            number the caller gave us; they answered\nPolicy:     verify before you touch their devices or sign-in methods.\n            Phone lost? Call back on their desk phone on file (Accounts)" % [c.user, title, rang],
+		"acct": acct,
+		"chat": chat,
+		"question": "Verify them, ask which phone (C), secure it in Accounts (T), then close it",
+		"options": [
+			"Done: I've secured the lost phone in Accounts",
+			"Hold: change nothing. The caller isn't verified",
+		],
+		"answer": 1 if acct.goal.hold else 0,
+		"hints": hints,
+		"explain": explain,
+	}
 
 
 # ---------------------------------------------------------------- scanner driver

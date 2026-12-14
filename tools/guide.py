@@ -372,6 +372,40 @@ SECTIONS = [
         ],
     },
     {
+        "id": "phone", "title": "Lost or stolen phones",
+        "ticket": "Lost my phone",
+        "real": [
+            "A work phone carries the user's email, Teams, files and usually their Authenticator app. When it goes "
+            "missing, the desk removes the company's data from it with Intune, signs the account out everywhere, "
+            "and takes the lost phone off the account's sign-in methods.",
+            "Which Intune action depends on who owns the phone. A company phone (Corporate) gets a Wipe, a factory "
+            "reset. On the user's own phone (Personal) the company only manages its own apps and data, so it gets a "
+            "Retire, which removes the managed apps, mail and settings and leaves their photos alone; they can erase "
+            "the whole phone themselves through their phone maker's find-my-phone service. Both commands wait until "
+            "the phone next comes online, so revoking the user's sessions matters too: the phone's apps can't get "
+            "new tokens, and the access they already hold runs out within about an hour (straight away in apps "
+            "that support continuous access evaluation, such as Outlook and Teams). Intune doesn't offer Wipe for a "
+            "personal Android work profile or an iPhone set up with User Enrollment: Retire is the only option there.",
+            "\"I've lost my phone, can you reset my MFA?\" is also one of the oldest ways attackers talk a helpdesk "
+            "into handing over an account. The usual check, a callback on the mobile on file, reaches the missing "
+            "phone, so the desk calls back on another number it already holds, such as their desk phone. To get "
+            "the user going on a new phone, a Temporary Access Pass (a time-limited pass, here one use and valid "
+            "for an hour) lets them sign in once and set up Authenticator. It's a live way into the account, so it "
+            "is only issued once they're holding the new phone. The user should also ask their carrier to block the SIM.",
+        ],
+        "game": [
+            "Compare the extension we rang with the caller's desk phone in Accounts. Different? Change nothing and Hold.",
+            "Ask on Messages which phone it was, and whether they have the replacement with them.",
+            "In Accounts, under Devices (Intune), Wipe the lost phone if it's Corporate or Retire it if it's Personal. Then revoke all sessions.",
+            "Remove the Authenticator on the lost phone (keep Windows Hello: that's their laptop). If their Authenticator is on another phone they still have, leave it.",
+            "If their Authenticator was on the lost phone and they have the new one in hand, the client's procedure is to issue a Temporary Access Pass. Then press Done.",
+        ],
+        "avoid": [
+            "Wiping their own phone, their laptop or the phone they still have, or only retiring a lost company phone.",
+            "Issuing a pass a day before the new phone arrives, or blocking sign-in: they still need to work.",
+        ],
+    },
+    {
         "id": "driver", "title": "Driver problems",
         "ticket": "New scanner isn't working",
         "real": [
@@ -452,6 +486,8 @@ GLOSSARY = [
     ("APIPA", "The 169.254.x.x address Windows gives itself when no DHCP server answers."),
     ("DNS forwarder", "Where a domain controller sends lookups for names outside the organisation."),
     ("BitLocker", "Windows drive encryption. Its recovery key is identified by a key ID shown on the recovery screen."),
+    ("Wipe / Retire", "Intune's two ways to clean a device: Wipe resets it to factory settings; Retire removes only the company's managed apps, data and settings."),
+    ("Temporary Access Pass", "A time-limited passcode an admin issues in Entra ID so a user can sign in without their usual MFA and set up a new method, such as Authenticator on a new phone."),
     ("Autopilot", "Windows' self-service laptop setup: register the hardware hash and group tag, and the laptop configures itself."),
     ("Account lockout", "After too many wrong passwords the domain locks the account for a while, or until the helpdesk unlocks it. Event 4740 records each lockout and the computer the bad passwords came from."),
     ("RADIUS / NPS", "RADIUS is how Wi-Fi (and VPNs) check a user name and password against the directory; NPS is the Windows Server role that does it."),

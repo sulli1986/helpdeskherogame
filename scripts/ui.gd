@@ -81,7 +81,7 @@ static func theme() -> Theme:
 const GUIDE_TOPICS := {"phish": "suspicious emails", "missing": "missing emails", "lockout": "lockouts",
 	"share": "share access", "mailbox": "shared mailboxes", "printer": "printers", "network": "internet outages",
 	"metoo": "outage callers", "licence": "licences", "leaver": "leavers", "mfa": "MFA attacks",
-	"bitlocker": "BitLocker keys", "driver": "drivers", "disk": "disk space", "laptop": "Autopilot laptops"}
+	"bitlocker": "BitLocker keys", "phone": "lost phones", "driver": "drivers", "disk": "disk space", "laptop": "Autopilot laptops"}
 
 
 static func open_guide(anchor := "") -> void:

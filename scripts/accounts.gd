@@ -28,6 +28,11 @@ extends VBoxContainer
 ## acct.lockout (lockout tickets, Day 36): the locked user also has lockouts: [String] (DC01's event 4740,
 ##   newest first) and lock_from (what the caller computer is). goal.reset_wrong / goal.must_wrong replace
 ##   the usual line when a reset or a forced change is wrong (locked out again by an old password somewhere).
+## acct.phone (lost phone tickets, Day 37): each user also has ext (desk phone), mdm: [{id, name, os, kind,
+##   owner ("Corporate"/"Personal"), seen, act ("" / "wipe" / "retire")}] (Intune devices), auth, sessions,
+##   blocked, revoked and tap (a Temporary Access Pass issued). goal.lost = the lost device's id, goal.act =
+##   "wipe" or "retire", goal.remove = the lost phone's Authenticator, goal.tap = whether a pass is due.
+##   check_phone() judges these tickets.
 
 signal changed
 
@@ -53,6 +58,8 @@ var dev_head: Control     # BitLocker tickets: the Devices heading (the demo scr
 var off_head: Control     # leaver tickets: the Offboarding heading (the demo scrolls to it)
 var mbx_head: Control     # leaver tickets: the Mailbox heading (the demo scrolls to it)
 var lock_head: Control    # lockout tickets: the Lockouts heading (the demo scrolls to it)
+var mdm_head: Control     # lost phone tickets: the Devices (Intune) heading (the demo scrolls to it)
+var auth_head: Control    # lost phone tickets: the Sign-in methods heading (the demo scrolls to it)
 var perm_rows := {}       # shared mailbox tickets: sam -> that person's permissions row (the demo scrolls to it)
 var _client := ""
 var _arm_delete := ""     # leaver tickets: the user whose Delete button is waiting for a second press
@@ -208,6 +215,26 @@ func trust_ip(on := true) -> void:
 		_changed()
 
 
+## Lost phone tickets: send Intune's Wipe (factory reset) or Retire (company apps and data only) to a
+## device. Either one is final: it waits for the device to come online and can't be taken back here.
+func device_action(id: String, what: String) -> void:
+	var u := _user(selected)
+	if not _enabled or u.is_empty():
+		return
+	for d in u.get("mdm", []):
+		if d.id == id and d.act == "":
+			d.act = what
+			_changed()
+
+
+## Lost phone tickets: a Temporary Access Pass (one use, valid an hour) to set up a new sign-in method.
+func issue_tap() -> void:
+	var u := _user(selected)
+	if _enabled and not u.is_empty() and not u.get("tap", false):
+		u.tap = true
+		_changed()
+
+
 ## BitLocker: reveal a key's recovery password (Entra logs who looked, but nothing is disclosed yet).
 func show_key(id: String) -> void:
 	shown[id] = true
@@ -316,6 +343,8 @@ static func check(a: Dictionary, held: bool) -> Array:
 		return check_leaver(a, held)
 	if a.get("mailbox", false):
 		return check_mailbox(a, held)
+	if a.get("phone", false):
+		return check_phone(a, held)
 	var goal: Dictionary = a.goal
 	var out: Array = []
 	var touched := false
@@ -537,6 +566,68 @@ static func check_mailbox(a: Dictionary, held: bool) -> Array:
 	return out
 
 
+## Lost phone tickets: Wipe a lost company phone or Retire a lost personal one (and touch no other
+## device), revoke sessions, remove only the lost phone's Authenticator, issue a Temporary Access Pass
+## only when they need one today, and leave sign-in unblocked. Unverified: change nothing at all.
+## A password reset is neither needed nor wrong, so it isn't judged.
+static func check_phone(a: Dictionary, held: bool) -> Array:
+	var goal: Dictionary = a.goal
+	var out: Array = []
+	var touched := false
+	for i in a.users.size():
+		var diffs := _diffs(a.users[i], a.orig[i])
+		if diffs.is_empty():
+			continue
+		if a.users[i].sam != goal.sam:
+			out.append("Changed %s's account too (%s). Nobody asked for that" % [a.users[i].name, ", ".join(diffs)])
+		else:
+			touched = true
+	var t := _user_in(a.users, goal.sam)
+	var first: String = t.name.get_slice(" ", 0)
+	if goal.hold:
+		if touched:
+			out.push_front("Changed %s's account: %s" % [t.name, goal.hold_why])
+		elif not held:
+			out.push_front("Nothing to mark done: %s" % goal.hold_why)
+		return out
+	if held:
+		out.push_front(goal.held_msg)
+		return out
+	var lost: Dictionary = {}
+	for d in t.mdm:
+		if d.id == goal.lost:
+			lost = d
+		elif d.act != "":
+			out.append("%s %s's %s: that's not the phone they lost. %s" % ["Wiped" if d.act == "wipe" else "Retired", first, d.name,
+				"A wipe resets it to factory settings, so they've lost everything on it" if d.kind == "laptop" and d.act == "wipe"
+				else "They still have it and use it every day, and now it's lost the company's apps and mail" if d.kind == "phone" and d.act == "retire"
+				else "They still have it and use it every day, and a wipe resets it to factory settings" if d.kind == "phone"
+				else "Their laptop is no longer managed, and its company apps and data are gone"])
+	if lost.act == "":
+		out.append("Nothing sent to the lost %s: the company's mail and files are still on it" % lost.name)
+	elif lost.act != goal.act and goal.act == "wipe":
+		out.append("Retired the lost %s, a company phone: Retire only removes the company's managed apps, mail and settings and leaves the rest on it. A lost company phone gets a full Wipe" % lost.name)
+	elif lost.act != goal.act:
+		out.append("Wiped the lost %s, %s's own phone (Personal in Intune): that erases their own photos and everything else. On a personal phone the company manages only its own apps and data, so Retire it" % [lost.name, first])
+	if not t.revoked:
+		out.append("Sessions not revoked: the %s's Outlook and Teams keep getting new tokens until the %s reaches it, and that only happens if it comes online" % [lost.name, "wipe" if goal.act == "wipe" else "retire"])
+	for m in t.auth:
+		if m.id in goal.remove:
+			out.append("The Authenticator on the lost %s is still registered as %s's sign-in method" % [lost.name, first])
+	for m in _user_in(a.orig, goal.sam).auth:
+		if not _has_id(t.auth, m.id) and not m.id in goal.remove:
+			out.append("Removed %s's %s: %s" % [first, m.text.get_slice(" (", 0),
+				"that's how they sign in to their laptop, and it isn't lost" if m.id == "whfb" else "that phone isn't lost, and it's how they pass MFA"])
+	if goal.tap and not t.tap:
+		out.append("No Temporary Access Pass: %s has the new phone in hand, and the client's procedure is to issue one so they can set up Authenticator on it straight away" % first)
+	elif t.tap and not goal.tap:
+		out.append(("Issued a Temporary Access Pass nobody needed: %s still has Authenticator on their other phone. A pass is a live way into the account" % first) if goal.app_kept
+			else "Issued a Temporary Access Pass a day early: %s won't have the new phone until tomorrow, so it would expire unused or sit there as a live way into the account. Issue it when they have the phone" % first)
+	if t.blocked:
+		out.append("Left sign-in blocked, so %s can't work: the thief doesn't have their password, and the sessions are revoked" % first)
+	return out
+
+
 static func _diffs(u: Dictionary, o: Dictionary) -> Array:
 	var d: Array = []
 	if u.locked != o.locked:
@@ -582,6 +673,11 @@ static func _diffs(u: Dictionary, o: Dictionary) -> Array:
 		d.append("automatic reply")
 	if u.get("deleted", false):
 		d.append("account deleted")
+	for i in u.get("mdm", []).size():
+		if u.mdm[i].act != o.mdm[i].act:
+			d.append("%s %s" % ["wiped" if u.mdm[i].act == "wipe" else "retired", u.mdm[i].name])
+	if u.get("tap", false) != o.get("tap", false):
+		d.append("Temporary Access Pass issued")
 	return d
 
 
@@ -636,6 +732,8 @@ func _refresh() -> void:
 	off_head = null
 	mbx_head = null
 	lock_head = null
+	mdm_head = null
+	auth_head = null
 	perm_rows = {}
 	_lic_head.visible = acct.has("skus")
 	_lic.visible = acct.has("skus")
@@ -670,8 +768,8 @@ func _refresh() -> void:
 		"Status:      %s" % ("DELETED (restorable for 30 days)" if u.get("deleted", false) else ("LOCKED OUT, %s" % u.lock_info) if u.locked else ("Disabled: %s" % u.left if u.has("left") else ("SIGN-IN BLOCKED" if u.get("blocked", false) else "Enabled"))),
 		"Password:    %s" % u.pwd,
 		"Change at next sign-in: %s" % ("Yes" if u.must_change else "No"),
-		"Mobile:      ending %s" % u.mobile,
-		"MFA:         %s" % ("OFF" if u.get("mfa_off", false) else u.methods),
+		"Mobile:      ending %s" % u.mobile + ("\nDesk phone:  ext %s" % u.ext if u.has("ext") else ""),
+		"MFA:         %s" % ("OFF" if u.get("mfa_off", false) else (", ".join(u.auth.map(func(m: Dictionary) -> String: return m.text.get_slice(" (", 0))) if acct.get("phone", false) and not u.auth.is_empty() else u.methods)),
 		"Licence:     %s" % u.licence,
 		"Devices:     %s" % u.device,
 	])
@@ -696,6 +794,9 @@ func _refresh() -> void:
 		_build_leaver(u)
 	if acct.get("lockout", false):
 		_build_lockouts(u)
+	if acct.get("phone", false):
+		_action("Unblock sign-in" if u.blocked else "Block sign-in", block_signin.bind(not u.blocked), true)
+		_build_phone(u)
 	for g in acct.groups:
 		var cb := CheckBox.new()
 		cb.text = g
@@ -719,6 +820,42 @@ func _build_lockouts(u: Dictionary) -> void:
 	lg.add_theme_font_override("font", UI.mono())
 	if u.get("lock_from", "") != "":
 		UI.wrap(UI.label(_sec, "Caller computer: %s" % u.lock_from, 13, UI.TEXT))
+
+
+## Lost phone tickets (Day 37): the user's devices in Intune with Wipe / Retire, their sessions, and their
+## sign-in methods with Remove and a Temporary Access Pass.
+func _build_phone(u: Dictionary) -> void:
+	mdm_head = UI.label(_sec, "Devices (Intune)", 13, UI.MUTED)
+	for d in u.mdm:
+		UI.wrap(UI.label(_sec, "%s  ·  %s %s  ·  %s  ·  last check-in %s" % [d.name, d.os, d.kind, d.owner, d.seen], 14, UI.TEXT))
+		var row := HFlowContainer.new()
+		row.add_theme_constant_override("h_separation", 6)
+		_sec.add_child(row)
+		if d.act != "":
+			UI.wrap(UI.label(row, "    %s sent: it runs when the device next comes online." % ("Wipe (factory reset)" if d.act == "wipe" else "Retire (company apps and data removed)"),
+				13, Color(1, 0.75, 0.3)))
+		else:
+			row.add_child(_button("Wipe (factory reset)", device_action.bind(d.id, "wipe"), true))
+			row.add_child(_button("Retire (remove company data)", device_action.bind(d.id, "retire"), true))
+	UI.label(_sec, "Sessions", 13, UI.MUTED)
+	if u.sessions.is_empty():
+		UI.wrap(UI.label(_sec, "None: every session was revoked just now", 13, UI.TEXT))
+	for s in u.sessions:
+		UI.wrap(UI.label(_sec, s, 13, UI.TEXT))
+	var rv := HFlowContainer.new()
+	_sec.add_child(rv)
+	rv.add_child(_button("Sessions revoked" if u.revoked else "Revoke all sessions (sign out everywhere)", revoke_sessions, not u.revoked))
+	auth_head = UI.label(_sec, "Sign-in methods", 13, UI.MUTED)
+	for m in u.auth:
+		_row(_sec, m.text, "Remove", remove_method.bind(m.id), true)
+	if u.auth.is_empty():
+		UI.label(_sec, "None registered", 13, Color(1, 0.75, 0.3))
+	if u.tap:
+		UI.wrap(UI.label(_sec, "Temporary Access Pass issued: one use, valid for 1 hour. Read it to them so they can sign in on the new phone and set up Authenticator.", 13, UI.GOOD))
+	else:
+		var tp := HFlowContainer.new()
+		_sec.add_child(tp)
+		tp.add_child(_button("Issue a Temporary Access Pass (one use, 1 hour)", issue_tap, true))
 
 
 ## MFA tickets: what Entra and Exchange show for this user, each item with its own action.

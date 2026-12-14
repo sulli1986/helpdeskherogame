@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 37 — 2026-12-15
+- Lost my phone: a new Accounts ticket. A caller's phone is gone, with their email, Teams and Authenticator on it
+- Their mobile can't verify them now, so check the desk phone we rang against the one in Accounts. Then ask which phone it was, and Wipe it in their Intune devices if it's a company phone, or Retire it (company data only) if it's their own
+- Sign them out everywhere and remove the Authenticator on the lost phone. Have they got the new phone with them? Then issue a Temporary Access Pass so they can set it up. Not verified? Change nothing: "I lost my phone, reset my MFA" is an old attacker trick
+
 ## Day 36 — 2026-12-14
 - Locked out again: a caller changed their password yesterday, knows the new one, and still keeps getting locked out. Find what's still using the old one
 - Open their account in Accounts and read the new Lockouts list: each lockout names the computer the bad passwords came from. RDS01 is a remote desktop session left open, NPS01 is their phone on the office Wi-Fi, and their own PC means an old saved password

@@ -462,6 +462,8 @@ func _check_acct(kind: String, t: Dictionary) -> void:
 		_check_leaver(kind, t)
 	elif a.get("mailbox", false):
 		_check_mailbox(kind, t)
+	elif a.get("phone", false):
+		_check_phone(kind, t)
 	elif not a.goal.hold:  # do exactly what the goal asks, then Done must pass and Hold must not
 		for u in b.users:
 			if u.sam == a.goal.sam:
@@ -1392,3 +1394,105 @@ func _check_lockout(kind: String, t: Dictionary) -> void:
 	bu.reset = true
 	if A.check(b, false).is_empty():
 		_fail(kind, "lockout again: a reset wasn't caught")
+
+
+## Lost phone tickets (Day 37): verified only when we rang the desk extension on file; the lost phone is on
+## the caller's Intune list; the right moves pass and every harmful extra (or missing step) is caught.
+func _check_phone(kind: String, t: Dictionary) -> void:
+	var A = load("res://scripts/accounts.gd")
+	var a: Dictionary = t.acct
+	var goal: Dictionary = a.goal
+	var me: Dictionary = a.users.filter(func(u): return u.sam == goal.sam)[0]
+	var exts: Array = a.users.map(func(u): return u.ext)
+	for e in exts:
+		if exts.count(e) > 1:
+			_fail(kind, "phone: two users share a desk extension")
+	var rang_right: bool = ("ext %s," % me.ext) in t.info
+	if rang_right == goal.hold:
+		_fail(kind, "phone: the callback extension doesn't match the case")
+	var lost: Array = me.mdm.filter(func(d): return d.id == goal.lost)
+	if lost.size() != 1 or lost[0].kind != "phone" or not lost[0].seen.begins_with("yesterday"):
+		_fail(kind, "phone: the lost phone isn't on the caller's device list")
+		return
+	var L: Dictionary = lost[0]
+	if (goal.act == "wipe") != (L.owner == "Corporate"):
+		_fail(kind, "phone: wipe/retire doesn't follow the phone's ownership")
+	var said: String = t.chat.asks[0].a
+	if not L.name in said or not (("work phone" in said) == (L.owner == "Corporate")):
+		_fail(kind, "phone: the caller doesn't say which phone they lost")
+	for d in me.mdm:
+		if d.id != goal.lost and d.name == L.name:
+			_fail(kind, "phone: two of the caller's devices share the lost phone's name")
+	var app_lost := false
+	for m in me.auth:
+		app_lost = app_lost or m.id in goal.remove
+		if m.id in goal.remove and not L.name in m.text:
+			_fail(kind, "phone: the Authenticator to remove isn't on the lost phone")
+	if not goal.hold:
+		if t.chat.asks[0].need != true or t.chat.asks[1].need != app_lost:
+			_fail(kind, "phone: the Messages asks the outcome needs are wrong")
+		if goal.tap != (app_lost and goal.has_new):
+			_fail(kind, "phone: the Temporary Access Pass rule is off")
+	var solve := func(b: Dictionary) -> void:
+		for u in b.users:
+			if u.sam == goal.sam:
+				for d in u.mdm:
+					if d.id == goal.lost:
+						d.act = goal.act
+				u.revoked = true
+				u.sessions = []
+				u.auth = u.auth.filter(func(m): return not m.id in goal.remove)
+				u.tap = goal.tap
+	var done: Dictionary = a.duplicate(true)
+	solve.call(done)
+	if goal.hold:
+		if A.check(done, true).is_empty() or A.check(done, false).is_empty():
+			_fail(kind, "phone: securing the phone for an unverified caller wasn't caught")
+		var tap_only: Dictionary = a.duplicate(true)
+		for u in tap_only.users:
+			if u.sam == goal.sam:
+				u.tap = true
+		if A.check(tap_only, true).is_empty():
+			_fail(kind, "phone: a pass for an unverified caller wasn't caught")
+		return
+	if not A.check(done, false).is_empty() or A.check(done, true).is_empty():
+		_fail(kind, "phone: the right moves don't pass: %s" % str(A.check(done, false)))
+	var reset: Dictionary = done.duplicate(true)  # a password reset isn't needed, but isn't wrong
+	for u in reset.users:
+		if u.sam == goal.sam:
+			u.reset = true
+			u.must_change = true
+	if not A.check(reset, false).is_empty():
+		_fail(kind, "phone: a harmless password reset was judged wrong")
+	var harms: Array = [
+		func(u): (u.mdm.filter(func(d): return d.id == goal.lost)[0]).act = "retire" if goal.act == "wipe" else "wipe",
+		func(u): (u.mdm.filter(func(d): return d.id == goal.lost)[0]).act = "",
+		func(u): u.mdm[0].act = "wipe",
+		func(u): u.revoked = false,
+		func(u): u.tap = not goal.tap,
+		func(u): u.blocked = true,
+		func(u): u.auth = u.auth.filter(func(m): return m.id != "whfb"),
+		func(u): u.auth = _orig_auth(a, goal.sam),
+	]
+	for d in me.mdm:
+		if d.id != goal.lost and d.kind == "phone":
+			harms.append(func(u): (u.mdm.filter(func(x): return x.id == d.id)[0]).act = "retire")
+	for m in me.auth:
+		if m.id != "whfb" and not m.id in goal.remove:
+			harms.append(func(u): u.auth = u.auth.filter(func(x): return x.id != m.id))
+	for i in harms.size():
+		var w: Dictionary = done.duplicate(true)
+		for u in w.users:
+			if u.sam == goal.sam:
+				harms[i].call(u)
+		if goal.remove.is_empty() and i == 7:
+			continue  # nothing was removed, so "putting it back" is the right state
+		if A.check(w, false).is_empty():
+			_fail(kind, "phone: harm %d wasn't caught" % i)
+
+
+func _orig_auth(a: Dictionary, sam: String) -> Array:
+	for u in a.orig:
+		if u.sam == sam:
+			return u.auth.duplicate(true)
+	return []
