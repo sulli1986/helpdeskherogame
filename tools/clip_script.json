@@ -1,20 +1,20 @@
 {
- "day": 37,
+ "day": 38,
  "lines": [
   {
-   "text": "Lost your phone? Lock it down before anyone else gets in."
+   "text": "Want to learn real helpdesk work without the clock ticking?"
   },
   {
-   "text": "Their mobile's gone, so check the desk phone we rang matches the one on file.",
-   "at": 3.0
+   "text": "Pick any ticket type and practise it. No timer.",
+   "at": 3.4
   },
   {
-   "text": "A company phone gets wiped. Their own phone is only retired, so their photos stay.",
-   "at": 10.5
+   "text": "Got it wrong? See why, then try the very same ticket again.",
+   "at": 7.2
   },
   {
-   "text": "Sign them out, drop the old Authenticator, and give a one-time pass for the new phone.",
-   "at": 16.0
+   "text": "After a shift, review every ticket and see why it went wrong.",
+   "at": 16.4
   }
  ]
 }

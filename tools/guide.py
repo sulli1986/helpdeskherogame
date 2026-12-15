@@ -10,6 +10,7 @@ it's worked, update its section here. Keep it technically correct: real IT peopl
 """
 import html
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -51,6 +52,8 @@ SECTIONS = [
             "The Messages tab is where you ask the caller for details the ticket leaves out, and the Client Wiki tab holds "
             "each client's own notes: who owns which files, procedures, servers and the laptop standard.",
             "Ask a Senior gives up to three hints per step, from where to look to exactly what to do. Each costs a quarter of that step's pay.",
+            "New to a ticket type? Practise it from the title screen, or from the link at the end of its section here: no clock, no pay, free hints, and "
+            "if you get it wrong you can try the same ticket again. After a shift, Review your tickets on the shift report shows why each one was right or wrong.",
         ],
         "avoid": [
             "Guessing instead of asking. If the answer depends on something only the caller knows, ask on Messages first: a right guess still counts against you.",
@@ -502,6 +505,7 @@ def guide_body() -> str:
     out += ["<p>%s</p>" % e(p) for p in INTRO]
     out.append('<p><a class="play" href="/play.html">Play Helpdesk Hero</a></p>')
     out.append('<section><h2>Contents</h2><ul>%s<li><a href="#glossary">Glossary</a></li></ul></section>' % toc)
+    kinds = re.search(r"^const KINDS := \[(.*?)\]", (Path(__file__).parent.parent / "scripts/tickets.gd").read_text(encoding="utf-8"), re.M).group(1)
     for s in SECTIONS:
         part = ['<section id="%s"><h2>%s</h2>' % (s["id"], e(s["title"]))]
         if s.get("ticket"):
@@ -512,6 +516,8 @@ def guide_body() -> str:
             part.append("<h3>In the game</h3><ul>%s</ul>" % "".join("<li>%s</li>" % e(x) for x in s["game"]))
         if s["avoid"]:
             part.append("<h3>What costs you</h3><ul>%s</ul>" % "".join("<li>%s</li>" % e(x) for x in s["avoid"]))
+        if '"%s"' % s["id"] in kinds:  # a ticket type: the link opens the game straight into practising it (main.gd)
+            part.append('<p><a href="/play.html#practise=%s">Practise this ticket in the game</a>: no clock, no account needed.</p>' % s["id"])
         part.append('<p class="top"><a href="#">Back to the top</a></p></section>')
         out.append("".join(part))
     out.append('<section id="glossary"><h2>Glossary</h2><dl>%s</dl></section>' % "".join(

@@ -11,9 +11,13 @@ extends Control
 ## Questions the outcome depends on (ask.need) must have been asked when the ticket is closed.
 ## On hold: a ticket held for the right reason that's waiting on someone (t.fu: an approval, a purchase,
 ## a delivery) leaves the queue and comes back HOLD_WAIT seconds later, ready to finish (Tickets.follow_up).
+## Practice (Day 38): start() with `practice` set deals one ticket at a time of that kind: no clock, pay,
+## reputation, calls or career. A wrong one can be tried again (dealt again from the same random state).
 
 signal shift_ended(stats: Dictionary)
 signal cash_earned(amount: int, resolved: bool)  # resolved: the ticket is closed (not just one step)
+signal practice_left  # Day 38: "Finish" on the practice bar
+signal practice_closed(kind: String, ok: bool)
 signal ticket_closed(info: Dictionary)  # every step done (or held): kind, ok, priority, left, follow, verified (achievements.gd)
 
 const Tickets := preload("res://scripts/tickets.gd")
@@ -124,6 +128,17 @@ var daily_build := 0         # the build's day number: a new day's build makes d
 var base_cash := 0           # this shift's pay before the rank bonus (today's board ranks on it)
 var _made := 0               # new tickets made this shift (not follow-ups or colleagues' calls)
 var _daily_gap := 1.0        # today's shift: the next arrival gap's random factor, drawn with the last ticket
+# Day 38: practice. "" = an ordinary shift, else a ticket kind, or "any" for a random one each time.
+var practice := ""
+var _practice_ok := false    # the last practice ticket was closed right
+var _fresh := {}             # how to deal the open practice ticket again: {kind, back (the held ticket it follows), mins, state}
+var _practice_bar: PanelContainer
+var _practice_label: Label
+var _other_btn: Button       # after a wrong practice ticket: a different one instead of the same again
+var _shift_only: Array = []  # top bar items that mean nothing in practice (pay, reputation)
+# Day 38: every ticket closed this shift, for the shift review (shift_log.gd):
+# {id, kind, subject, client, ok, result, pay, step, why}. Practice leaves it alone.
+var history: Array = []
 var _call_bar: PanelContainer
 var _shift_tag: Label        # "Shift" in the top bar ("Today's shift" on Day 33's daily shift)
 var _call_label: Label
@@ -233,10 +248,21 @@ func start(seed_value := -1) -> void:
 	_next_spawn = 20.0 / spawn_scale
 	running = true
 	visible = true
-	_shift_tag.text = "Today's shift" if daily >= 0 else "Shift"
+	var practising := practice != ""
+	_practice_bar.visible = practising
+	_other_btn.visible = false
+	for c in _shift_only:
+		c.visible = not practising
+	_shift_tag.text = "Practice" if practising else ("Today's shift" if daily >= 0 else "Shift")
 	_shift_tag.add_theme_color_override("font_color", UI.ACCENT if daily >= 0 else UI.MUTED)
 	_show_ticket({})
 	_update_hold_label()
+	if practising:
+		_practice_label.text = "Practice: %s. No clock, no pay, and hints are free." % (
+			"any ticket" if practice == "any" else UI.GUIDE_TOPICS[practice])
+		_practice_new()
+		return
+	history.clear()
 	_spawn({}, false)  # opens the first ticket straight away (never a call)
 	_update_bar()
 
@@ -245,7 +271,7 @@ func _process(delta: float) -> void:
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t / 0.4, 0.0, 1.0)
-	if not running:
+	if not running or practice != "":
 		return
 	elapsed += delta * clock_scale
 	_next_spawn -= delta
@@ -368,7 +394,7 @@ func ask_senior() -> void:
 		return
 	current.hints_used = used + 1
 	hints_asked += 1
-	_show_toast("Senior's hint: -%d%% pay" % int(HINT_COST * 100), UI.ACCENT)
+	_show_toast("Senior's hint: free in practice" if practice != "" else "Senior's hint: -%d%% pay" % int(HINT_COST * 100), UI.ACCENT)
 	_sfx("type")
 	_update_senior()
 	if _tab != "ticket":
@@ -384,8 +410,8 @@ func _update_senior() -> void:
 	if used >= hints.size():
 		_senior_btn.text = "The senior has told you all they know"
 	else:
-		_senior_btn.text = "%s  (-%d%% of this step's pay)%s" % ["Ask a Senior" if used == 0 else "Ask the senior again",
-			int(HINT_COST * 100), "" if _touch else "   H"]
+		_senior_btn.text = "%s  (%s)%s" % ["Ask a Senior" if used == 0 else "Ask the senior again",
+			"free in practice" if practice != "" else "-%d%% of this step's pay" % int(HINT_COST * 100), "" if _touch else "   H"]
 	_senior_box.visible = used > 0
 	var lines: Array = []
 	for i in mini(used, hints.size()):
@@ -468,15 +494,20 @@ func show_tab(name: String) -> void:
 func _resolve(ok: bool, i: int) -> void:
 	_answered = true
 	var more: bool = ok and not current.get("steps", []).is_empty() and not current.get("parked", false)  # right, but there's another step
-	if not more:
+	if not more and practice == "":
 		solved += 1
 	var pay := 0
-	if ok:
+	if practice != "":  # Day 38: nothing at stake
+		_practice_ok = ok
+		_show_toast("Right" if ok else "Not right yet", UI.GOOD if ok else UI.BAD)
+		_sfx("right" if ok else "wrong")
+	elif ok:
 		var left_frac: float = clampf(1.0 - current.age / current.sla, 0.0, 1.0)
 		var share: float = STEP_PAY if current.has("steps") else 1.0
 		share *= 1.0 - HINT_COST * current.get("hints_used", 0)
 		pay = int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) * pay_mult / 10.0)) * 10
 		cash += pay
+		current.paid = current.get("paid", 0) + pay  # over all its steps, for the shift review
 		base_cash += int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) / 10.0)) * 10
 		if not more:
 			correct += 1
@@ -504,6 +535,10 @@ func _resolve(ok: bool, i: int) -> void:
 			if also != "":
 				_feedback_label.text += "\n\n" + also
 		_remove(current)
+		if practice != "":
+			practice_closed.emit(current.kind, ok)
+			return
+		_log(current, ok, ("Held" if current.get("parked", false) else "Right") if ok else "Wrong")
 		ticket_closed.emit({"kind": current.kind, "ok": ok, "priority": current.priority,
 			"left": clampf(1.0 - current.age / current.sla, 0.0, 1.0), "held": current.get("parked", false),
 			"follow": current.get("follow", false) and not current.get("parked", false),
@@ -513,6 +548,7 @@ func _resolve(ok: bool, i: int) -> void:
 ## Load a multi-step ticket's next step into it. It stays in the queue (SLA still running) and
 ## opens at the new step on Enter / tap, or whenever the player comes back to it.
 func _advance_step(t: Dictionary) -> void:
+	t.why_steps = t.get("why_steps", "") + "%s: %s\n\n" % [t.step_name, t.explain]  # for the shift review
 	var st: Dictionary = t.steps.pop_front()
 	t.step_no = t.get("step_no", 1) + 1
 	t.step_name = st.name
@@ -545,6 +581,9 @@ func _advance_step(t: Dictionary) -> void:
 
 func next_ticket() -> void:
 	if not running:
+		return
+	if practice != "":
+		_practice_next()
 		return
 	_show_ticket(current if current in queue and _answered else _most_urgent())
 
@@ -589,12 +628,90 @@ func _unhandled_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+# ------------------------------------------------------------------ practice (Day 38)
+## A new ticket of the kind being practised. The clock stands still at a random time of day.
+func _practice_new() -> void:
+	elapsed = gen.rng.randf_range(0.15, 0.7) * SHIFT_SECONDS
+	var kind := practice
+	if kind == "any":
+		var kinds: Array = Tickets.KINDS.filter(func(k: String) -> bool: return k != _fresh.get("kind", ""))
+		kind = kinds[gen.rng.randi() % kinds.size()]
+	_fresh = {"kind": kind, "back": {}}
+	_practice_mark()
+	_practice_deal()
+
+
+## Remember the clock and the random state, so _practice_deal() can make this very ticket again.
+func _practice_mark() -> void:
+	_fresh.mins = _now_mins()
+	_fresh.state = gen.rng.state
+
+
+func _practice_deal() -> void:
+	gen.now_mins = _fresh.mins
+	gen.rng.state = _fresh.state
+	var t: Dictionary
+	if _fresh.back.is_empty():
+		t = gen.make(_fresh.kind)
+		if not _fresh.has("id"):  # tried again, it keeps its number
+			_fresh.id = _next_id
+			_next_id += 1
+		t.id = _fresh.id
+	else:
+		t = gen.follow_up(_fresh.back)
+		t.id = _fresh.back.id
+	_queue(t)
+	_show_ticket(t)
+	_update_bar()
+
+
+## Enter / the button under the result: the ticket's next step, its return from hold (no wait in
+## practice), the same ticket again if it went wrong, or a new one.
+func _practice_next() -> void:
+	if not _answered:
+		return
+	if current in queue:
+		_show_ticket(current)
+	elif not waiting.is_empty():
+		_fresh = {"kind": current.kind, "back": waiting[0].t}
+		waiting.clear()
+		elapsed += HOLD_WAIT[0]
+		_practice_mark()
+		_practice_deal()
+	elif not _practice_ok:
+		_practice_deal()
+	else:
+		_practice_new()
+
+
+func leave_practice() -> void:
+	if practice == "" or not running:
+		return
+	running = false
+	_practice_bar.visible = false
+	practice_left.emit()
+
+
 # ------------------------------------------------------------------ queue
+## Keep a closed ticket for the shift review: what it was, how it went and why.
+func _log(t: Dictionary, ok: bool, result: String) -> void:
+	history.append({"id": t.id, "kind": t.kind, "subject": t.subject, "client": t.client, "ok": ok, "result": result,
+		"pay": t.get("paid", 0), "step": t.get("step_name", ""),
+		"why": t.get("why_steps", "") + ("%s: " % t.step_name if t.has("why_steps") else "") + t.get("why_held", t.explain)})
+
+
+## The shift clock, in minutes after midnight.
+func _now_mins() -> int:
+	return int((START_HOUR + (END_HOUR - START_HOUR) * clampf(elapsed / SHIFT_SECONDS, 0.0, 1.0)) * 60.0)
+
+
 ## Put a rightly held ticket on hold until what it's waiting on arrives (see _return_from_hold).
 func _put_on_hold(t: Dictionary) -> void:
 	var w := {"t": t, "left": gen.rng.randf_range(HOLD_WAIT[0], HOLD_WAIT[1]), "what": t.fu.waiting}
 	waiting.append(w)
-	t.explain += "\nOn hold: waiting on %s. It comes back to your queue when that happens." % w.what
+	t.why_held = "%s\nHeld: waiting on %s." % [t.explain, w.what]  # for the shift review
+	t.explain += ("\nOn hold: waiting on %s. In practice there's no wait: carry on when you're ready." if practice != ""
+		else "\nOn hold: waiting on %s. It comes back to your queue when that happens.") % w.what
 	_update_hold_label()
 
 
@@ -602,7 +719,7 @@ func _put_on_hold(t: Dictionary) -> void:
 func _return_from_hold(w: Dictionary) -> void:
 	waiting.erase(w)
 	_update_hold_label()
-	gen.now_mins = int((START_HOUR + (END_HOUR - START_HOUR) * clampf(elapsed / SHIFT_SECONDS, 0.0, 1.0)) * 60.0)  # Day 32: the resent email's trace time
+	gen.now_mins = _now_mins()  # Day 32: the resent email's trace time
 	var t: Dictionary = gen.follow_up(w.t)
 	if t.is_empty():
 		return
@@ -624,7 +741,7 @@ func _update_hold_label() -> void:
 
 func _spawn(t: Dictionary = {}, can_ring := true) -> void:
 	if t.is_empty():
-		gen.now_mins = int((START_HOUR + (END_HOUR - START_HOUR) * clampf(elapsed / SHIFT_SECONDS, 0.0, 1.0)) * 60.0)
+		gen.now_mins = _now_mins()
 		var ring_roll := -1.0
 		if daily >= 0:  # Day 33: the same ticket for everyone at this place in today's line
 			gen.rng.seed = hash("daily-%d-v%d-%d" % [daily, daily_build, _made])
@@ -813,6 +930,7 @@ func _link(i: int) -> void:
 	_scroll_to_feedback()
 	_update_senior()
 	_remove(current)
+	_log(current, true, "Linked")
 	ticket_closed.emit({"kind": current.kind, "ok": true, "priority": current.priority,
 		"left": clampf(1.0 - current.age / current.sla, 0.0, 1.0), "held": false, "follow": false, "verified": false})
 
@@ -833,6 +951,11 @@ func _close_linked(t: Dictionary, ok: bool) -> String:
 		_update_call_bar()
 	t.erase("metoo")
 	var out := ""
+	for e in history:  # the shift review: what each linked ticket came to
+		for l in links:
+			if e.result == "Linked" and e.id == l.id:
+				e.pay = int(l.pay) if ok else 0
+				e.result = "Linked: closed with the outage" if ok else "Linked: the outage wasn't fixed, so no pay"
 	if not links.is_empty():
 		var ids := ", ".join(links.map(func(l: Dictionary) -> String: return "#%d" % l.id))
 		if ok:
@@ -894,6 +1017,7 @@ func _breach(t: Dictionary) -> void:
 	var also := _close_linked(t, false)
 	if also != "" and t.id == current.get("id", -1):
 		_feedback_label.text += "\n\n" + also
+	_log(t, false, "SLA breached")
 	_remove(t)
 
 
@@ -938,9 +1062,10 @@ func _update_queue_count() -> void:
 
 ## Phones: show the queue or the ticket full-screen. Wider screens show both side by side.
 func _apply_view() -> void:
-	_queue_panel.visible = not _compact or _view_queue
-	_detail_panel.visible = not _compact or not _view_queue
-	_back.visible = _compact
+	var practising := practice != ""  # one ticket at a time: no queue to show
+	_queue_panel.visible = not practising and (not _compact or _view_queue)
+	_detail_panel.visible = practising or not _compact or not _view_queue
+	_back.visible = _compact and not practising
 	_update_queue_count()
 
 
@@ -1103,11 +1228,14 @@ func _show_feedback(ok: bool, pay: int, more := false) -> void:
 	var head := ("Resolved. +$%d" % pay) if ok else "Wrong call. Escalated to Tier 2."
 	if more:
 		head = "%s: right. +$%d" % [current.step_name, pay]
+	if practice != "":
+		head = ("%s: right." % current.step_name if more else "Right.") if ok else "Not right yet. Nothing lost: it's practice. Here's why, then try it again."
 	var used: int = current.get("hints_used", 0)
-	if ok and used > 0:
+	if ok and used > 0 and practice == "":
 		head += "  (the senior's %d hint%s cost %d%% of it)" % [used, "" if used == 1 else "s", int(HINT_COST * 100) * used]
 	_feedback_label.text = "%s\n\n%s" % [head, current.explain]
 	_next_btn.text = _next_hint(more)
+	_other_btn.visible = practice != "" and not ok
 	_feedback.add_theme_stylebox_override("panel", UI.box((UI.GOOD if ok else UI.BAD).darkened(0.6), 8, 14))
 	_feedback.visible = true
 	_set_guide_link()
@@ -1124,6 +1252,13 @@ func _set_guide_link() -> void:
 
 func _next_hint(step := false) -> String:
 	var what := "Next step" if step else "Next ticket"
+	if practice != "" and not step:
+		if not waiting.is_empty():
+			what = "Skip the wait: it's back from hold"
+		elif not _practice_ok:
+			what = "Try the same one again"
+		else:
+			what = "Another ticket" if practice == "any" else "Another one like this"
 	return "%s  ›" % what if _touch else "%s  ›   (Enter)" % what
 
 
@@ -1227,7 +1362,7 @@ func _build() -> void:
 	hb.add_child(spacer)
 	_shift_tag = UI.label(hb, "Shift", 14, UI.MUTED)
 	_cash_label = UI.label(hb, "$0", 18, UI.GOOD)
-	UI.label(hb, "Rep", 14, UI.MUTED)
+	var rep_tag := UI.label(hb, "Rep", 14, UI.MUTED)
 	_rep_bar = ProgressBar.new()
 	_rep_bar.show_percentage = false
 	_rep_bar.custom_minimum_size = Vector2(110, 12)
@@ -1235,6 +1370,7 @@ func _build() -> void:
 	_rep_bar.add_theme_stylebox_override("background", UI.box(Color(1, 1, 1, 0.08), 4, 0))
 	_rep_bar.add_theme_stylebox_override("fill", UI.box(Color.WHITE, 4, 0))
 	hb.add_child(_rep_bar)
+	_shift_only = [_cash_label, rep_tag, _rep_bar]
 	_sound_btn = Button.new()
 	_sound_btn.focus_mode = Control.FOCUS_NONE
 	_sound_btn.add_theme_font_size_override("font_size", 13)
@@ -1261,6 +1397,23 @@ func _build() -> void:
 	_call_btn.custom_minimum_size = Vector2(110, 44)
 	_call_btn.pressed.connect(answer_call)
 	ch.add_child(_call_btn)
+
+	# Day 38: practice: what's being practised, and the way out
+	_practice_bar = PanelContainer.new()
+	_practice_bar.add_theme_stylebox_override("panel", UI.box(UI.ROW_SEL, 8, 10))
+	_practice_bar.visible = false
+	root.add_child(_practice_bar)
+	var ph := HBoxContainer.new()
+	ph.add_theme_constant_override("separation", 12)
+	_practice_bar.add_child(ph)
+	_practice_label = UI.wrap(UI.label(ph, "", 15, UI.TEXT))
+	_practice_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var leave := Button.new()
+	leave.text = "Finish"
+	leave.focus_mode = Control.FOCUS_NONE
+	leave.custom_minimum_size = Vector2(96, 40)
+	leave.pressed.connect(leave_practice)
+	ph.add_child(leave)
 
 	_layout = BoxContainer.new()
 	_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1450,6 +1603,13 @@ func _build() -> void:
 	_next_btn.custom_minimum_size = Vector2(0, 50)
 	_next_btn.pressed.connect(next_ticket)
 	fcol.add_child(_next_btn)
+	_other_btn = Button.new()
+	_other_btn.text = "A different one instead"
+	_other_btn.focus_mode = Control.FOCUS_NONE
+	_other_btn.custom_minimum_size = Vector2(0, 44)
+	_other_btn.visible = false
+	_other_btn.pressed.connect(_practice_new)
+	fcol.add_child(_other_btn)
 	_guide_btn = Button.new()
 	_guide_btn.flat = true
 	_guide_btn.focus_mode = Control.FOCUS_NONE

@@ -30,6 +30,7 @@ ABOUT = [
     "then find the cause on the network map (ISP, modem, firewall rules, DNS forwarders, DHCP), fix it, then prove the fix worked.",
     "Fast, correct fixes earn cash and reputation; wrong calls and SLA breaches cost you the client. "
     "Every shift ends with a promotion review, so a run of good shifts takes you from Trainee to Service Delivery Manager, with a pay rise at each rank, and achievements mark the milestones along the way. "
+    "Practise any ticket type with no clock and free hints, and review every ticket after a shift to see why it was right or wrong. "
     "Today's shift gives every player the same tickets each day, with its own board. "
     "Make a free account to save your career and climb the leaderboard.",
     "A free field guide explains the real IT behind every ticket, from SPF, DKIM and DMARC to BitLocker keys and Autopilot.",

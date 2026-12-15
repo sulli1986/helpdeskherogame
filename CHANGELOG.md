@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 38 — 2026-12-16
+- Practise any ticket: pick one of the fifteen types and take your time. No clock, no pay, no reputation, and the senior's hints are free
+- Get it wrong and you can try the very same ticket again, now you know why. It's on the title screen (P), no account needed, and each Field guide section now links straight to practising its ticket
+- Every shift report has a new Review your tickets button: every ticket you closed, the ones that went wrong first, with why, and a button to practise that type
+
 ## Day 37 — 2026-12-15
 - Lost my phone: a new Accounts ticket. A caller's phone is gone, with their email, Teams and Authenticator on it
 - Their mobile can't verify them now, so check the desk phone we rang against the one in Accounts. Then ask which phone it was, and Wipe it in their Intune devices if it's a company phone, or Retire it (company data only) if it's their own

@@ -3,6 +3,7 @@ extends Control
 
 signal start_requested
 signal daily_requested         # Day 33: today's shift (the same tickets for everyone today)
+signal practice_requested      # Day 38: pick a ticket type to practise (practice.gd)
 signal guest_requested(daily: bool)
 signal logout_requested
 signal achievements_requested
@@ -91,6 +92,9 @@ func _ready() -> void:
 	var guest_daily := _button(_login_box, "Today's shift as a guest (not on the board)")
 	guest_daily.flat = true
 	guest_daily.pressed.connect(func() -> void: guest_requested.emit(true))
+	var guest_practice := _button(_login_box, "Practise a ticket: no clock, no pressure")
+	guest_practice.flat = true
+	guest_practice.pressed.connect(func() -> void: practice_requested.emit())
 
 	# Logged in
 	_career_box = VBoxContainer.new()
@@ -111,6 +115,9 @@ func _ready() -> void:
 	_daily_status = UI.wrap(UI.label(_career_box, "", 13, UI.MUTED))
 	_daily_status.custom_minimum_size = Vector2(340, 0)
 	_show_daily_status()
+	var prac := _button(_career_box, "Practise a ticket  (P)")
+	prac.custom_minimum_size = Vector2(0, 40)
+	prac.pressed.connect(func() -> void: practice_requested.emit())
 	_ach_btn = _button(_career_box, "Achievements")
 	_ach_btn.pressed.connect(func() -> void: achievements_requested.emit())
 	var out := _button(_career_box, "Log out")
@@ -126,7 +133,7 @@ func _ready() -> void:
 	guide_btn.add_theme_font_size_override("font_size", 14)
 	guide_btn.pressed.connect(func() -> void: UI.open_guide())
 	guide_btn.visible = OS.has_feature("web")  # it opens the site's /guide.html in a new tab
-	var how := UI.wrap(UI.label(box, "How to play: open a ticket, read the evidence, pick the fix (tap it, or keys 1-4). When the phone rings, answer it (P) before it goes to voicemail; a missed call means ringing them back on the Messages tab before you can close it. Tools open in their own tabs beside the ticket: fix lockouts, access requests and MFA attacks on the Accounts tab, driver problems on the Remote Control tab, reported emails on the Mail Console tab, printers and internet outages on the Network Map tab, and new laptops on the Imaging Bench tab (T), then press Done (or Fixed) on the Ticket tab. Internet down? Test it in the caller's command prompt before you name the fault, and prove the fix the same way. Colleagues who ring about it too: ask where they are (Messages), link the ones in the office to the outage, and they close when you fix it. The Messages tab (C) is where you ask the caller for details the ticket leaves out. The Client Wiki tab (W) has each client's notes, like who can approve access to their files. Today's shift (D) gives everyone the same tickets in the same order: your first go each day goes on today's board when you finish it. Earn achievements as you go (see them from the title screen or the shift report). Every shift ends with a promotion review: work enough tickets, then have a good shift to climb from Trainee to Service Delivery Manager, with a pay rise each rank. Stuck? Ask a Senior (H) for a hint, at a quarter of the pay each. Right answers pay more the faster you are. Wrong calls and SLA breaches cost reputation. M toggles sound.", 13, UI.MUTED))
+	var how := UI.wrap(UI.label(box, "How to play: open a ticket, read the evidence, pick the fix (tap it, or keys 1-4). When the phone rings, answer it (P) before it goes to voicemail; a missed call means ringing them back on the Messages tab before you can close it. Tools open in their own tabs beside the ticket: fix lockouts, access requests and MFA attacks on the Accounts tab, driver problems on the Remote Control tab, reported emails on the Mail Console tab, printers and internet outages on the Network Map tab, and new laptops on the Imaging Bench tab (T), then press Done (or Fixed) on the Ticket tab. Internet down? Test it in the caller's command prompt before you name the fault, and prove the fix the same way. Colleagues who ring about it too: ask where they are (Messages), link the ones in the office to the outage, and they close when you fix it. The Messages tab (C) is where you ask the caller for details the ticket leaves out. The Client Wiki tab (W) has each client's notes, like who can approve access to their files. Today's shift (D) gives everyone the same tickets in the same order: your first go each day goes on today's board when you finish it. New to a ticket type, or got one wrong? Practise it (P): no clock, no pay, free hints, and you can try the same one again. The shift report's review shows every ticket you closed and why it was right or wrong. Earn achievements as you go (see them from the title screen or the shift report). Every shift ends with a promotion review: work enough tickets, then have a good shift to climb from Trainee to Service Delivery Manager, with a pay rise each rank. Stuck? Ask a Senior (H) for a hint, at a quarter of the pay each. Right answers pay more the faster you are. Wrong calls and SLA breaches cost reputation. M toggles sound.", 13, UI.MUTED))
 	how.custom_minimum_size = Vector2(340, 0)
 
 	# Leaderboard
@@ -229,6 +236,10 @@ func _show_daily_status() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not (visible and event is InputEventKey and event.pressed and not event.echo):
+		return
+	if event.physical_keycode == KEY_P and not (_user.has_focus() or _pass.has_focus()):
+		practice_requested.emit()
+		get_viewport().set_input_as_handled()
 		return
 	if not _career_box.visible:  # logged out: D is today's shift as a guest (unless typing a name or password)
 		if event.physical_keycode == KEY_D and not (_user.has_focus() or _pass.has_focus()) and _api.token == "":  # not while a saved login is resuming

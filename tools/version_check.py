@@ -12,7 +12,7 @@ from pathlib import Path
 
 SCRIPT = """<script>(function(){var v='%s';
 fetch('version.txt?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():'';}).then(function(t){
-t=t.trim();if(/^[0-9a-f]{7,40}$/.test(t)&&t!==v&&location.search.indexOf('v='+t)<0){location.replace(location.pathname+'?v='+t);}
+t=t.trim();if(/^[0-9a-f]{7,40}$/.test(t)&&t!==v&&location.search.indexOf('v='+t)<0){location.replace(location.pathname+'?v='+t+location.hash);}
 }).catch(function(){});})();</script>
 """
 

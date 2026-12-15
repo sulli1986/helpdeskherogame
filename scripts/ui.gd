@@ -84,6 +84,43 @@ const GUIDE_TOPICS := {"phish": "suspicious emails", "missing": "missing emails"
 	"bitlocker": "BitLocker keys", "phone": "lost phones", "driver": "drivers", "disk": "disk space", "laptop": "Autopilot laptops"}
 
 
+## A ticket kind's name for lists and buttons: "Lockouts", "MFA attacks".
+static func kind_name(kind: String) -> String:
+	var n: String = GUIDE_TOPICS.get(kind, kind)
+	return n.left(1).to_upper() + n.substr(1)
+
+
+## A full-screen panel over everything (achievements, practice, the shift review): a title, Close and a
+## scrolling list. Returns the list's VBoxContainer.
+static func sheet(panel: PanelContainer, title: String) -> VBoxContainer:
+	panel.visible = false
+	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		panel.set("offset_" + side, 24.0 if side in ["left", "top"] else -24.0)
+	panel.add_theme_stylebox_override("panel", box(PANEL.lightened(0.05), 12, 20, ACCENT))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	panel.add_child(v)
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	label(head, title, 24, ACCENT).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close := Button.new()
+	close.text = "Close"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func() -> void: panel.visible = false)
+	head.add_child(close)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# Never scrolls sideways (the content fits), but DISABLED let long text push the panel off the screen's edge
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	v.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 8)
+	scroll.add_child(list)
+	return list
+
+
 static func open_guide(anchor := "") -> void:
 	if OS.has_feature("web"):
 		var url := "/guide.html" + ("#" + anchor if anchor != "" else "")

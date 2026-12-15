@@ -9,6 +9,9 @@ const Title := preload("res://scripts/title.gd")
 const Career := preload("res://scripts/career.gd")
 const Achievements := preload("res://scripts/achievements.gd")
 
+const Practice := preload("res://scripts/practice.gd")
+const ShiftLog := preload("res://scripts/shift_log.gd")
+
 const CASH_SAVE_DELAY := 2.0  # save shortly after earning, batching quick tickets
 
 var api: Node
@@ -31,6 +34,10 @@ var _ach_banner_t := 0.0
 var _ach_shift: Array = []        # names unlocked this shift, for the shift report
 var _ach_panel: PanelContainer    # the full list (title screen and shift report)
 var _ach_list: VBoxContainer
+var practice: PanelContainer      # Day 38: pick a ticket type to practise
+var review: PanelContainer        # Day 38: every ticket of the last shift, and why it was right or wrong
+var _review_btn: Button
+var _practice_from_report := false  # practice started from the shift report: go back to it afterwards
 
 # Career (persisted). coins = career cash; that's what the leaderboard ranks.
 # rank = index into Career.RANKS (Day 21), earned at the end-of-shift promotion review.
@@ -77,6 +84,7 @@ func _ready() -> void:
 		_logged_in = false
 		start_shift(daily))
 	title.achievements_requested.connect(show_achievements)
+	title.practice_requested.connect(show_practice)
 	title.logout_requested.connect(func() -> void:
 		api.logout()
 		_logged_in = false
@@ -99,6 +107,14 @@ func _ready() -> void:
 
 	_build_summary()
 	_build_achievements()
+	review = ShiftLog.new()
+	add_child(review)
+	review.practise.connect(start_practice)
+	practice = Practice.new()
+	add_child(practice)
+	practice.picked.connect(start_practice)
+	desk.practice_left.connect(_on_practice_left)
+	desk.practice_closed.connect(func(kind: String, ok: bool) -> void: track("practice_ticket", {"kind": kind, "ok": ok}))
 
 	# What's new button (bottom-left) + panel
 	_news_corner = MarginContainer.new()
@@ -137,6 +153,7 @@ func _ready() -> void:
 		return
 	_request_boards()
 	api.try_resume()
+	_follow_practice_link()
 
 
 ## Phones get a phone-sized canvas; otherwise the 1280x720 desktop layout is shrunk to a
@@ -156,7 +173,7 @@ func _fit_ui_scale() -> void:
 
 func _process(delta: float) -> void:
 	_tick_banner(delta)
-	if desk.running:
+	if desk.running and desk.practice == "":
 		playtime += delta
 	if title.visible:
 		_board_timer += delta
@@ -183,6 +200,9 @@ func start_shift(daily := false) -> void:
 	title.visible = false
 	summary.visible = false
 	_ach_panel.visible = false
+	practice.visible = false
+	review.visible = false
+	desk.practice = ""
 	_ach_shift.clear()
 	_news_corner.visible = false  # it sat over the ticket on phones; V still opens What's new
 	desk.pay_mult = Career.pay_mult(int(career.rank))
@@ -196,6 +216,52 @@ func start_shift(daily := false) -> void:
 		_daily_go = "guest"  # started logged out: never posts, even if a resume logs in meanwhile
 	desk.start()
 	track("shift_start", {"mode": "member" if _logged_in else "guest", "daily": daily})
+
+
+# ------------------------------------------------------------------ practice (Day 38)
+func show_practice() -> void:
+	var wrong := {}
+	for e in desk.history:
+		if not e.ok:
+			wrong[e.kind] = true
+	practice.open(int(career.kinds), wrong)
+	move_child(practice, -1)
+
+
+## Practise one kind of ticket, or "any": no clock, and nothing counts towards the career.
+func start_practice(kind: String) -> void:
+	_practice_from_report = summary.visible
+	title.visible = false
+	summary.visible = false
+	_ach_panel.visible = false
+	practice.visible = false
+	review.visible = false
+	_news_corner.visible = false
+	desk.daily = -1
+	desk.practice = kind
+	desk.start()
+	track("practice_start", {"kind": kind})
+
+
+func _on_practice_left() -> void:
+	desk.visible = false
+	_news_corner.visible = not _demo
+	if _practice_from_report:
+		summary.visible = true
+		return
+	title.visible = true
+	_request_boards()
+	show_practice()
+
+
+## The Field guide links to /play.html#practise=<kind>: go straight into that practice.
+func _follow_practice_link() -> void:
+	if not OS.has_feature("web"):
+		return
+	var kind: Variant = JavaScriptBridge.eval("(function(){var m=/^#practise=([a-z]+)$/.exec(location.hash);if(!m)return '';"
+		+ "history.replaceState(null,'',location.pathname+location.search);return m[1];})()", true)
+	if kind is String and Practice.WHERE.has(kind):
+		start_practice(kind)
 
 
 # ------------------------------------------------------------------ today's shift (Day 33)
@@ -299,6 +365,9 @@ func _on_shift_ended(stats: Dictionary) -> void:
 		"\nNew achievement%s: %s" % ["" if _ach_shift.size() == 1 else "s", ", ".join(_ach_shift)] if not _ach_shift.is_empty() else "",
 		UI.money(career.coins),
 		"" if _logged_in or _demo else "\n(Guest: log in to save your career)"]
+	var wrong: int = desk.history.filter(func(e: Dictionary) -> bool: return not e.ok).size()
+	_review_btn.visible = not desk.history.is_empty()
+	_review_btn.text = "Review your tickets%s" % ("  (%d went wrong)" % wrong if wrong > 0 else "")
 	_daily_text.visible = false
 	if int(stats.get("daily", -1)) >= 0 and not _demo:
 		_post_daily(stats)
@@ -382,6 +451,13 @@ func _build_summary() -> void:
 	_promo_text = UI.wrap(UI.label(v, "", 15, UI.MUTED))  # the promotion review (career.gd)
 	_daily_text = UI.wrap(UI.label(v, "", 15, UI.ACCENT))
 	_daily_text.visible = false
+	_review_btn = Button.new()
+	_review_btn.custom_minimum_size = Vector2(0, 44)
+	_review_btn.add_theme_color_override("font_color", UI.ACCENT)
+	_review_btn.pressed.connect(func() -> void:
+		review.open(desk.history)
+		move_child(review, -1))
+	v.add_child(_review_btn)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	v.add_child(row)
@@ -451,32 +527,8 @@ func _build_achievements() -> void:
 	_ach_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	_ach_panel = PanelContainer.new()
-	_ach_panel.visible = false
-	_ach_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	for side in ["left", "right", "top", "bottom"]:
-		_ach_panel.set("offset_" + side, 24.0 if side in ["left", "top"] else -24.0)
-	_ach_panel.add_theme_stylebox_override("panel", UI.box(UI.PANEL.lightened(0.05), 12, 20, UI.ACCENT))
 	add_child(_ach_panel)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
-	_ach_panel.add_child(v)
-	var head := HBoxContainer.new()
-	v.add_child(head)
-	var t := UI.label(head, "Achievements", 24, UI.ACCENT)
-	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var close := Button.new()
-	close.text = "Close"
-	close.focus_mode = Control.FOCUS_NONE
-	close.pressed.connect(func() -> void: _ach_panel.visible = false)
-	head.add_child(close)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	v.add_child(scroll)
-	_ach_list = VBoxContainer.new()
-	_ach_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ach_list.add_theme_constant_override("separation", 8)
-	scroll.add_child(_ach_list)
+	_ach_list = UI.sheet(_ach_panel, "Achievements")
 
 
 func show_achievements() -> void:

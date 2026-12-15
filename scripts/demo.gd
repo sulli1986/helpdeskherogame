@@ -55,15 +55,55 @@ func start(m: Node) -> void:
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# Day 37: lost phone. A shift opens on a verified caller whose company phone is gone: check the desk
-		# phone on file, ask which phone and whether the new one's here, then wipe it, revoke sessions,
-		# remove its Authenticator, issue a Temporary Access Pass, and close it.
-		[0.0, _start_phone_shift],
-		[1.0, func() -> void:
-			_auto = true
-			_step_t = 0.4],
+		# Day 38: practice. Pick lockouts from the list, close one without doing the work (wrong, nothing lost),
+		# try the very same ticket again and get it right, then the shift review: every ticket and why.
+		[0.0, func() -> void:
+			_show_menu()
+			main.practice.offset_top = 240.0
+			main.practice.offset_bottom = -180.0
+			main.review.offset_top = 240.0
+			main.review.offset_bottom = -180.0
+			main.show_practice()],
+		[1.8, func() -> void: _light_up(main.practice.kind_btns["lockout"])],
+		[2.6, _start_practice],
+		[REVIEW_AT, _show_review],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
+
+
+const REVIEW_AT := 16.4     # Day 38: the shift review
+
+
+func _light_up(b: Button) -> void:
+	b.add_theme_stylebox_override("normal", main.UI.box(main.UI.ROW_SEL, 6, 8, main.UI.ACCENT))
+
+
+## Day 38: practise lockouts. The first go is closed with nothing done; then it's dealt again and worked properly.
+func _start_practice() -> void:
+	desk.gen_demo = {"lockout_again": false, "lockout_genuine": true, "lockout_exec": false}
+	main.start_practice("lockout")
+	var t: Dictionary = desk.current
+	t.demo_planned = true
+	_plan = [[desk.answer.bind(0), 2.6]]
+	_auto = true
+	_step_t = 1.2
+
+
+## Day 38: a shift report's review, with two made-up results: one went wrong, two right.
+func _show_review() -> void:
+	_auto = false
+	desk.gen_demo.clear()
+	desk.gen.demo.clear()
+	desk.history.clear()
+	for x in [["share", false, "Wrong", 0], ["phish", true, "Right", 150], ["printer", true, "Right", 170]]:
+		var t: Dictionary = desk.gen.make(x[0])
+		t.id = 1001 + desk.history.size()
+		t.paid = x[3]
+		desk._log(t, x[1], x[2])
+	desk.leave_practice()
+	main.practice.visible = false
+	main.review.open(desk.history)
+	main.move_child(main.review, -1)
 
 
 ## Day 37: a shift that opens on a verified caller who lost their only phone, a company one, and has the new one.
