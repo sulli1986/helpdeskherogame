@@ -51,7 +51,7 @@ SECTIONS = [
             "Network Map, Imaging Bench), then closed on the Ticket tab with Done, Hold or Refuse.",
             "The Messages tab is where you ask the caller for details the ticket leaves out, and the Client Wiki tab holds "
             "each client's own notes: who owns which files, procedures, servers and the laptop standard.",
-            "Ask a Senior gives up to three hints per step, from where to look to exactly what to do. Each costs a quarter of that step's pay.",
+            "Ask a Senior gives up to three hints per step, from where to look to exactly what to do. Each costs a quarter of that step's pay, or the first is free if you've bought the course for that kind of ticket (not on Today's shift).",
             "New to a ticket type? Practise it from the title screen, or from the link at the end of its section here: no clock, no pay, free hints, and "
             "if you get it wrong you can try the same ticket again. After a shift, Review your tickets on the shift report shows why each one was right or wrong.",
         ],

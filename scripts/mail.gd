@@ -239,7 +239,7 @@ func _refresh() -> void:
 	var quar: int = m.recips.filter(func(r: Dictionary) -> bool: return r.folder == "Quarantine").size()
 	_act_button(flow, m, "purge", "Delete from %d mailbox%s" % [live, "" if live == 1 else "es"] if live > 0 else "Not in any mailbox")
 	_act_button(flow, m, "release", "Release from quarantine" if quar > 0 else "Not quarantined")
-	_act_button(flow, m, "addr", "Block address %s" % m.from_addr)
+	_act_button(flow, m, "addr", "Block address%s%s" % ["\n" if m.from_addr.length() > 30 else " ", m.from_addr])  # long ones ran off phones
 	_act_button(flow, m, "domain", "Block domain %s" % domain_of(m.from_addr))
 	_act_button(flow, m, "url", "Block link %s" % m.url_host if m.url_host != "" else "No link to block")
 	if mail.goal.kind == "where":

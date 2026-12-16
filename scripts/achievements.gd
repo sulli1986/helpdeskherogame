@@ -6,6 +6,7 @@ extends RefCounted
 
 const Tickets := preload("res://scripts/tickets.gd")
 const Career := preload("res://scripts/career.gd")
+const Kit := preload("res://scripts/kit.gd")
 
 const BUSY := 10          # tickets right in one shift
 const CLEAN_MIN := 8      # tickets in a "clean sheet" / "on your own" shift
@@ -33,6 +34,7 @@ const LIST := [
 	{"id": "top", "name": "Top of the ladder", "about": "Reach %s." % Career.RANKS[-1].title},
 	{"id": "regular", "name": "Regular", "about": "Work %d shifts." % REGULAR},
 	{"id": "phones", "name": "On the phones", "about": "Answer every call in a shift, with at least %d calls." % PHONES},
+	{"id": "kitted", "name": "Fully equipped", "about": "Buy every piece of kit and every course."},
 ]
 
 
@@ -92,11 +94,13 @@ static func _career_ids(career: Dictionary) -> Array:
 		ids.append("top")
 	if kinds_done(career) >= Tickets.KINDS.size():
 		ids.append("all")
+	if Kit.count(int(career.get("kit", 0))) >= Kit.LIST.size():
+		ids.append("kitted")
 	return ids
 
 
-static func on_login(career: Dictionary) -> void:
-	_grant(career, _career_ids(career))
+static func on_login(career: Dictionary) -> Array:
+	return _grant(career, _career_ids(career))
 
 
 ## A ticket was closed (every step done, or held). info: kind, ok, priority, left (share of the SLA
@@ -148,6 +152,7 @@ static func lines(career: Dictionary) -> Array:
 			match e.id:
 				"all": prog = "  (%d/%d kinds)" % [kinds_done(career), Tickets.KINDS.size()]
 				"century": prog = "  (%d/%d)" % [mini(int(career.get("solved", 0)), CENTURY), CENTURY]
+				"kitted": prog = "  (%d/%d)" % [Kit.count(int(career.get("kit", 0))), Kit.LIST.size()]
 				"regular": prog = "  (%d/%d)" % [mini(int(career.get("shifts", 0)), REGULAR), REGULAR]
 		out.append({"got": got, "text": "%s %s: %s%s" % ["★" if got else "☆", e.name, e.about, prog]})
 	return out

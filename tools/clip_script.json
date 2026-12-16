@@ -1,20 +1,20 @@
 {
- "day": 38,
+ "day": 39,
  "lines": [
   {
-   "text": "Want to learn real helpdesk work without the clock ticking?"
+   "text": "Your helpdesk pay finally buys something."
   },
   {
-   "text": "Pick any ticket type and practise it. No timer.",
+   "text": "Get a second monitor, or take a course.",
    "at": 3.4
   },
   {
-   "text": "Got it wrong? See why, then try the very same ticket again.",
-   "at": 7.2
+   "text": "Now the ticket stays on screen while you work in your tools.",
+   "at": 11.0
   },
   {
-   "text": "After a shift, review every ticket and see why it went wrong.",
-   "at": 16.4
+   "text": "And courses pay more on every ticket they cover.",
+   "at": 19.8
   }
  ]
 }

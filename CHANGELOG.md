@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 39 — 2026-12-17
+- Spend your pay: the money you earn now buys kit and training that help on your shifts. Open it from the shift report or the title screen (K)
+- A second monitor keeps the ticket on screen while you work in any tool: side by side on a computer, pinned above the tool on a phone. A headset gives you longer to answer calls, and an account manager softens the blow when something goes wrong
+- Four courses (Identity, Networks, Devices and Mail) pay 15% more on their tickets and make the senior's first hint on each step free. Buying never lowers your career total or leaderboard place, and everything you've already earned counts. To keep Today's shift fair, only the second monitor helps there
+
 ## Day 38 — 2026-12-16
 - Practise any ticket: pick one of the fifteen types and take your time. No clock, no pay, no reputation, and the senior's hints are free
 - Get it wrong and you can try the very same ticket again, now you know why. It's on the title screen (P), no account needed, and each Field guide section now links straight to practising its ticket

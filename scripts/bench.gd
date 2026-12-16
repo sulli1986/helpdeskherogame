@@ -221,7 +221,7 @@ func _refresh() -> void:
 	col.add_child(act)
 	actions = act
 	_button(act, "Run diagnostics", diagnose, _enabled)
-	UI.label(act, "Autopilot group tag (registers the hardware hash if it isn't registered yet)", 13, UI.MUTED)
+	UI.wrap(UI.label(act, "Autopilot group tag (registers the hardware hash if it isn't registered yet)", 13, UI.MUTED))
 	var tags := HFlowContainer.new()
 	tags.add_theme_constant_override("h_separation", 6)
 	tags.add_theme_constant_override("v_separation", 6)

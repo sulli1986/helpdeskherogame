@@ -425,6 +425,7 @@ func _fw(v: VBoxContainer) -> void:
 		row.add_theme_constant_override("h_separation", 8)
 		v.add_child(row)
 		var t := UI.label(row, "%-15s  %-16s  %s  %s" % [l.ip, l.host, l.mac, l.when], 13, Color("b8f5c8"))
+		UI.wrap(t).custom_minimum_size.x = 300.0  # long leases wrap instead of running off a phone
 		t.add_theme_font_override("font", UI.mono())
 		if l.reserved:
 			UI.label(row, "Reserved  ✓", 13, UI.GOOD)
@@ -458,7 +459,7 @@ func _print01(v: VBoxContainer) -> void:
 		q.add_theme_constant_override("separation", 6)
 		box.add_child(q)
 		var st := queue_status(net, m)
-		UI.label(q, "%s  ·  %s" % [m.name, st], 14, UI.GOOD if st == "Ready" else Color(1, 0.8, 0.35))
+		UI.wrap(UI.label(q, "%s  ·  %s" % [m.name, st], 14, UI.GOOD if st == "Ready" else Color(1, 0.8, 0.35)))
 		var lines: Array = ["Port:     IP_%s (Standard TCP/IP)" % m.port_ip]
 		if m.jobs == 0:
 			lines.append("Jobs:     none waiting")
@@ -496,7 +497,7 @@ func _print01(v: VBoxContainer) -> void:
 
 
 func _printer(v: VBoxContainer, m: Dictionary) -> void:
-	UI.label(v, "%s  ·  on the phone with %s, who's standing at it" % [m.name, net.caller], 14, UI.TEXT)
+	UI.wrap(UI.label(v, "%s  ·  on the phone with %s, who's standing at it" % [m.name, net.caller], 14, UI.TEXT))
 	if not panel_read.has(m.name):
 		_button(v, "Ask %s to read out its control panel" % net.caller, read_panel.bind(m.name), true)
 	else:

@@ -141,6 +141,8 @@ function cleanSave(b: Record<string, unknown>) {
   // upsert ORs them with what's stored, so an older day build (which sends neither) can't wipe them.
   if (b.ach !== undefined) (out.data as Record<string, number>).ach = int(b.ach, 0x3fffffff);
   if (b.kinds !== undefined) (out.data as Record<string, number>).kinds = int(b.kinds, 0x3fffffff);
+  // Kit and courses bought (Day 39): a bitmask too, kept the same way.
+  if (b.kit !== undefined) (out.data as Record<string, number>).kit = int(b.kit, 0x3fffffff);
   return out;
 }
 
@@ -264,7 +266,8 @@ async function handle(req: Request): Promise<Response> {
                 CASE WHEN json_extract(saves.data, '$.rank') IS NULL THEN excluded.data
                 ELSE json_set(excluded.data, '$.rank', MAX(json_extract(saves.data, '$.rank'), COALESCE(json_extract(excluded.data, '$.rank'), 0))) END,
                 '$.ach', COALESCE(json_extract(saves.data, '$.ach'), 0) | COALESCE(json_extract(excluded.data, '$.ach'), 0),
-                '$.kinds', COALESCE(json_extract(saves.data, '$.kinds'), 0) | COALESCE(json_extract(excluded.data, '$.kinds'), 0)),
+                '$.kinds', COALESCE(json_extract(saves.data, '$.kinds'), 0) | COALESCE(json_extract(excluded.data, '$.kinds'), 0),
+                '$.kit', COALESCE(json_extract(saves.data, '$.kit'), 0) | COALESCE(json_extract(excluded.data, '$.kit'), 0)),
          updated_at = excluded.updated_at
        WHERE COALESCE(json_extract(saves.data, '$.seq'), 0) <= COALESCE(json_extract(excluded.data, '$.seq'), 0)
        RETURNING coins`,

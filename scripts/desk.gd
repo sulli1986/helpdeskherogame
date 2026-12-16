@@ -13,6 +13,8 @@ extends Control
 ## a delivery) leaves the queue and comes back HOLD_WAIT seconds later, ready to finish (Tickets.follow_up).
 ## Practice (Day 38): start() with `practice` set deals one ticket at a time of that kind: no clock, pay,
 ## reputation, calls or career. A wrong one can be tried again (dealt again from the same random state).
+## Kit (Day 39): `kit` is what the player has bought (kit.gd). With the second monitor the ticket stays on
+## screen while a tool is open: beside it on wide screens, as notes pinned above it on upright ones.
 
 signal shift_ended(stats: Dictionary)
 signal cash_earned(amount: int, resolved: bool)  # resolved: the ticket is closed (not just one step)
@@ -30,6 +32,7 @@ const NetMap := preload("res://scripts/netmap.gd")
 const Bench := preload("res://scripts/bench.gd")
 const Wiki := preload("res://scripts/wiki.gd")
 const Messages := preload("res://scripts/messages.gd")
+const Kit := preload("res://scripts/kit.gd")
 
 const SHIFT_SECONDS := 600.0           # 8:00am to 5:00pm in ten real minutes
 const START_HOUR := 8.0
@@ -101,6 +104,7 @@ var spawn_scale := 1.0     # demo speeds up arrivals
 var clock_scale := 1.0     # demo runs the shift clock faster
 var first_kind := ""       # demo forces the first ticket's type
 var pay_mult := 1.0        # career rank bonus (career.gd), set by main before each shift
+var kit := 0               # Day 39: what the player owns (kit.gd bitmask), set by main before each shift
 var follow_scale := 1.0    # demo: held tickets come back sooner
 var gen_demo := {}         # demo: cases to force in the ticket generator (Tickets.demo)
 var waiting: Array = []    # on hold: [{t, left (seconds), what}], back in the queue when left runs out
@@ -190,6 +194,13 @@ var _tabs: HFlowContainer      # Toolbox tabs: Ticket, Messages, Accounts, Remot
 var _tab_btns := {}            # tab name -> Button
 var _tab := "ticket"           # the tab on show; each ticket remembers its own in t.tab
 var _tool_scroll: ScrollContainer  # holds the tool tabs' content
+var _work: BoxContainer        # the ticket and the tool: one at a time, or both with a second monitor (Day 39)
+var _pin: PanelContainer       # second monitor, upright screens: the ticket's notes above the tool
+var _pin_btn: Button
+var _pin_scroll: ScrollContainer
+var _pin_text: Label
+var _pin_info: Label
+var _pin_open := true
 var _accounts: Node            # scripts/accounts.gd, the Accounts tab
 var _remote: Node              # scripts/remote.gd, the Remote Control tab
 var _mail: Node                # scripts/mail.gd, the Mail Console tab
@@ -324,6 +335,35 @@ func _process(delta: float) -> void:
 	_update_bar()
 
 
+# ------------------------------------------------------------------ kit (Day 39)
+## Owned, and allowed on this shift: today's shift is played on a standard desk so its board is fair.
+func _perk(id: String) -> bool:
+	return daily < 0 and Kit.has(kit, id)
+
+
+func _ring_time() -> float:
+	return Kit.RING_SECONDS if _perk("headset") else RING_SECONDS
+
+
+func _rep_loss(points: float) -> float:
+	return points * (Kit.REP_SHARE if _perk("manager") else 1.0)
+
+
+## A course's extra pay on its own tickets (career pay only, like the rank bonus: never base_cash).
+func _course_mult(kind: String) -> float:
+	return 1.0 + (0.0 if Kit.course(kit, kind).is_empty() else Kit.COURSE_PAY)
+
+
+## Hints on each step the course for this ticket covers (not on today's shift).
+func _free_hints(t: Dictionary) -> int:
+	return 0 if daily >= 0 or Kit.course(kit, t.kind).is_empty() else 1
+
+
+## Hints used on this step that cost something.
+func _paid_hints(t: Dictionary) -> int:
+	return maxi(0, int(t.get("hints_used", 0)) - _free_hints(t))
+
+
 # ------------------------------------------------------------------ actions
 func answer(i: int) -> void:
 	if current.is_empty() or _answered or not running:
@@ -394,7 +434,12 @@ func ask_senior() -> void:
 		return
 	current.hints_used = used + 1
 	hints_asked += 1
-	_show_toast("Senior's hint: free in practice" if practice != "" else "Senior's hint: -%d%% pay" % int(HINT_COST * 100), UI.ACCENT)
+	if practice != "":
+		_show_toast("Senior's hint: free in practice", UI.ACCENT)
+	elif used < _free_hints(current):
+		_show_toast("Senior's hint: free (%s)" % Kit.course(kit, current.kind).name, UI.ACCENT)
+	else:
+		_show_toast("Senior's hint: -%d%% pay" % int(HINT_COST * 100), UI.ACCENT)
 	_sfx("type")
 	_update_senior()
 	if _tab != "ticket":
@@ -410,8 +455,12 @@ func _update_senior() -> void:
 	if used >= hints.size():
 		_senior_btn.text = "The senior has told you all they know"
 	else:
-		_senior_btn.text = "%s  (%s)%s" % ["Ask a Senior" if used == 0 else "Ask the senior again",
-			"free in practice" if practice != "" else "-%d%% of this step's pay" % int(HINT_COST * 100), "" if _touch else "   H"]
+		var cost := "-%d%% of this step's pay" % int(HINT_COST * 100)
+		if practice != "":
+			cost = "free in practice"
+		elif used < _free_hints(current):
+			cost = "free: %s" % Kit.course(kit, current.kind).name
+		_senior_btn.text = "%s  (%s)%s" % ["Ask a Senior" if used == 0 else "Ask the senior again", cost, "" if _touch else "   H"]
 	_senior_box.visible = used > 0
 	var lines: Array = []
 	for i in mini(used, hints.size()):
@@ -440,8 +489,8 @@ func show_tab(name: String) -> void:
 	if not current.is_empty():
 		current.tab = name
 	_tabs.visible = not current.is_empty()
-	_dscroll.visible = name == "ticket"
 	_tool_scroll.visible = name != "ticket"
+	_apply_monitor()
 	for k in _tab_btns:
 		var b: Button = _tab_btns[k]
 		var on: bool = k == name
@@ -491,6 +540,26 @@ func show_tab(name: String) -> void:
 		_bench.open(current.bench, current.client, not _answered)
 
 
+## Day 39: what shares the screen with the tool. Without the second monitor, nothing. With it, the whole
+## ticket beside the tool on wide screens (a short one, like a phone on its side, drops the queue to
+## make room), or the ticket's notes pinned above the tool on upright ones.
+func _apply_monitor() -> void:
+	var both: bool = _tab != "ticket" and not current.is_empty() and Kit.has(kit, "monitor")
+	_dscroll.visible = _tab == "ticket" or (both and not _compact)
+	_pin.visible = both and _compact
+	if _pin.visible:
+		_pin_text.text = current.body
+		_pin_info.text = current.info
+		_pin_btn.text = "Ticket notes  ·  tap to %s" % ("hide" if _pin_open else "show")
+		_pin_scroll.visible = _pin_open
+	_queue_panel.visible = _queue_shown()
+
+
+func _queue_shown() -> bool:
+	var cramped: bool = _dscroll.visible and _tool_scroll.visible and get_viewport_rect().size.x < 1200.0
+	return practice == "" and (not _compact or _view_queue) and not cramped
+
+
 func _resolve(ok: bool, i: int) -> void:
 	_answered = true
 	var more: bool = ok and not current.get("steps", []).is_empty() and not current.get("parked", false)  # right, but there's another step
@@ -504,8 +573,8 @@ func _resolve(ok: bool, i: int) -> void:
 	elif ok:
 		var left_frac: float = clampf(1.0 - current.age / current.sla, 0.0, 1.0)
 		var share: float = STEP_PAY if current.has("steps") else 1.0
-		share *= 1.0 - HINT_COST * current.get("hints_used", 0)
-		pay = int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) * pay_mult / 10.0)) * 10
+		share *= 1.0 - HINT_COST * _paid_hints(current)
+		pay = int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) * pay_mult * _course_mult(current.kind) / 10.0)) * 10
 		cash += pay
 		current.paid = current.get("paid", 0) + pay  # over all its steps, for the shift review
 		base_cash += int(round(PAY[current.priority] * share * (1.0 + 0.5 * left_frac) / 10.0)) * 10
@@ -516,9 +585,10 @@ func _resolve(ok: bool, i: int) -> void:
 		_show_toast("+$%d" % pay, UI.GOOD)
 		_sfx("right")
 	else:
-		rep -= REP_WRONG
+		var lost := _rep_loss(REP_WRONG)
+		rep -= lost
 		_sfx("wrong")
-		_show_toast("Escalated: -%d rep" % REP_WRONG, UI.BAD)
+		_show_toast("Escalated: -%d rep" % lost, UI.BAD)
 	_mark_options(i)
 	_term_input.release_focus()  # so Enter goes to the next ticket
 	_term_input.editable = false
@@ -776,7 +846,7 @@ func _queue(t: Dictionary) -> void:
 # ------------------------------------------------------------------ phone (Day 29)
 ## The phone rings with ticket t: it's only logged once answered, or once it goes to voicemail.
 func ring(t: Dictionary) -> void:
-	ringing = {"t": t, "left": RING_SECONDS, "ring": RING_EVERY}
+	ringing = {"t": t, "left": _ring_time(), "ring": RING_EVERY}
 	_sfx("ring")
 	_update_call_bar()
 
@@ -816,7 +886,7 @@ func _miss_call() -> void:
 	t.info = "You missed the call, so this voicemail is all there is.\nCall %s back on the Messages tab%s to find out what's wrong: you can't close it until you have." % [
 		first, "" if _touch else " (C)"]
 	_queue(t)
-	t.age = RING_SECONDS  # the SLA started when they rang
+	t.age = _ring_time()  # the SLA started when they rang
 	_show_toast("Missed call: -%d rep. Voicemail from %s" % [int(REP_MISSED), first], UI.BAD)
 	_sfx("warn")
 
@@ -844,6 +914,7 @@ func _on_chat_changed() -> void:
 			_term_row.visible = live_term
 			_chip_scroll.visible = live_term and _touch
 			_size_console()
+			_apply_monitor()  # the notes pinned above a tool
 			if _tab == "msgs":
 				show_tab("msgs")
 			_show_toast("Called back: the details are on the ticket", UI.GOOD)
@@ -906,7 +977,8 @@ func _link(i: int) -> void:
 	correct += 1
 	linked += 1
 	rep = minf(100.0, rep + REP_RIGHT)
-	var pay := int(round(PAY[3] * LINK_PAY * (1.0 - HINT_COST * current.get("hints_used", 0)) * pay_mult / 10.0)) * 10
+	var base: float = PAY[3] * LINK_PAY * (1.0 - HINT_COST * _paid_hints(current))
+	var pay := int(round(base * pay_mult * _course_mult(current.kind) / 10.0)) * 10
 	var head := "Linked to #%d. It closes when the outage is fixed, and pays $%d then (nothing if the outage escalates or breaches)." % [current.parent, pay]
 	if p.is_empty():  # the outage closed while this one was open on screen: it goes with it, unpaid
 		head = "Right call, but #%d is already closed (%s), so this one closes with it: no pay." % [current.parent,
@@ -915,7 +987,7 @@ func _link(i: int) -> void:
 		if not p.has("linked"):
 			p.linked = []
 		p.linked.append({"id": current.id, "user": current.user, "pay": pay,
-			"base": int(round(PAY[3] * LINK_PAY * (1.0 - HINT_COST * current.get("hints_used", 0)) / 10.0)) * 10})
+			"base": int(round(base / 10.0)) * 10})
 		if p.has("row") and is_instance_valid(p.row) and p in queue:
 			_update_row_subject(p)
 	cash_earned.emit(0, true)  # worked and right now; the pay comes when the outage is fixed
@@ -991,7 +1063,7 @@ func _update_row_subject(t: Dictionary) -> void:
 
 func _breach(t: Dictionary) -> void:
 	breaches += 1
-	rep -= REP_BREACH
+	rep -= _rep_loss(REP_BREACH)
 	_show_toast("SLA breached: %s" % t.client, UI.BAD)
 	_sfx("wrong")
 	if t.id == current.get("id", -1) and not _answered:
@@ -1063,7 +1135,7 @@ func _update_queue_count() -> void:
 ## Phones: show the queue or the ticket full-screen. Wider screens show both side by side.
 func _apply_view() -> void:
 	var practising := practice != ""  # one ticket at a time: no queue to show
-	_queue_panel.visible = not practising and (not _compact or _view_queue)
+	_queue_panel.visible = _queue_shown()
 	_detail_panel.visible = practising or not _compact or not _view_queue
 	_back.visible = _compact and not practising
 	_update_queue_count()
@@ -1127,6 +1199,7 @@ func _show_ticket(t: Dictionary) -> void:
 	if t.has("acct") and not is_same(_accounts.acct, t.acct):
 		_accounts.selected = ""  # a different ticket: start from the user list
 	_tool_scroll.scroll_vertical = 0
+	_pin_scroll.scroll_vertical = 0
 	show_tab(t.get("tab", "ticket"))
 	if t.has("term") and t.get("step_no", 1) > 1:
 		_console_to_end()  # the new step's evidence was added at the bottom
@@ -1230,9 +1303,12 @@ func _show_feedback(ok: bool, pay: int, more := false) -> void:
 		head = "%s: right. +$%d" % [current.step_name, pay]
 	if practice != "":
 		head = ("%s: right." % current.step_name if more else "Right.") if ok else "Not right yet. Nothing lost: it's practice. Here's why, then try it again."
-	var used: int = current.get("hints_used", 0)
+	var used := _paid_hints(current)
 	if ok and used > 0 and practice == "":
-		head += "  (the senior's %d hint%s cost %d%% of it)" % [used, "" if used == 1 else "s", int(HINT_COST * 100) * used]
+		head += "  (the senior's %d paid hint%s cost %d%% of it)" % [used, "" if used == 1 else "s", int(HINT_COST * 100) * used]
+	var course := Kit.course(kit, current.kind)
+	if ok and not course.is_empty() and practice == "":
+		head += "\n%s: %d%% more pay on this one" % [course.name, roundi(Kit.COURSE_PAY * 100)]
 	_feedback_label.text = "%s\n\n%s" % [head, current.explain]
 	_next_btn.text = _next_hint(more)
 	_other_btn.visible = practice != "" and not ok
@@ -1469,7 +1545,40 @@ func _build() -> void:
 		tb.pressed.connect(show_tab.bind(k))
 		_tabs.add_child(tb)
 		_tab_btns[k] = tb
+	_pin = PanelContainer.new()
+	_pin.add_theme_stylebox_override("panel", UI.box(UI.CONSOLE, 6, 8))
+	_pin.visible = false
+	dcol.add_child(_pin)
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 4)
+	_pin.add_child(pv)
+	_pin_btn = Button.new()
+	_pin_btn.flat = true
+	_pin_btn.focus_mode = Control.FOCUS_NONE
+	_pin_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_pin_btn.custom_minimum_size = Vector2(0, 40)
+	_pin_btn.add_theme_font_size_override("font_size", 14)
+	_pin_btn.add_theme_color_override("font_color", UI.ACCENT)
+	_pin_btn.pressed.connect(func() -> void:
+		_pin_open = not _pin_open
+		_apply_monitor())
+	pv.add_child(_pin_btn)
+	_pin_scroll = ScrollContainer.new()
+	_pin_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_pin_scroll.custom_minimum_size = Vector2(0, 130)
+	pv.add_child(_pin_scroll)
+	var pt := VBoxContainer.new()
+	pt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pin_scroll.add_child(pt)
+	_pin_text = UI.wrap(UI.label(pt, "", 14, UI.TEXT))
+	_pin_info = UI.wrap(UI.label(pt, "", 12, Color("b8f5c8")))
+	_pin_info.add_theme_font_override("font", UI.mono())
+	_work = BoxContainer.new()
+	_work.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_work.add_theme_constant_override("separation", 14)
+	dcol.add_child(_work)
 	_tool_scroll = ScrollContainer.new()
+	_tool_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tool_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_tool_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tool_scroll.visible = false
@@ -1511,8 +1620,9 @@ func _build() -> void:
 	var dscroll := ScrollContainer.new()
 	dscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	dscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	dcol.add_child(dscroll)
-	dcol.add_child(_tool_scroll)
+	dscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_work.add_child(dscroll)
+	_work.add_child(_tool_scroll)
 	_dscroll = dscroll
 	var dwrap := VBoxContainer.new()
 	dwrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1529,7 +1639,7 @@ func _build() -> void:
 	_subject = UI.wrap(UI.label(_detail, "", 22, UI.TEXT))  # long subjects ran off phone screens
 	_meta = UI.wrap(UI.label(_detail, "", 14, UI.MUTED))
 	_body = UI.wrap(UI.label(_detail, "", 16, UI.TEXT))
-	_info_title = UI.label(_detail, "", 13, UI.MUTED)
+	_info_title = UI.wrap(UI.label(_detail, "", 13, UI.MUTED))
 	var info_box := PanelContainer.new()
 	info_box.add_theme_stylebox_override("panel", UI.box(UI.CONSOLE, 6, 10))
 	_detail.add_child(info_box)
@@ -1574,7 +1684,7 @@ func _build() -> void:
 		_term_input.placeholder_text = "tap a command below (swipe for more)"
 		_term_input.editable = false
 		_term_input.focus_mode = Control.FOCUS_NONE
-	_question = UI.label(_detail, "", 16, UI.ACCENT)
+	_question = UI.wrap(UI.label(_detail, "", 16, UI.ACCENT))
 	_opts = VBoxContainer.new()
 	_opts.add_theme_constant_override("separation", 6)
 	_detail.add_child(_opts)
@@ -1653,6 +1763,7 @@ func _relayout() -> void:
 	_size_console()
 	_toast.position.y = 58.0 if portrait else 6.0  # below the top bar in portrait, in its middle otherwise
 	_compact = portrait
+	_apply_monitor()
 	_apply_view()
 	if portrait:  # full-screen queue (see _apply_view)
 		_queue_panel.custom_minimum_size = Vector2.ZERO

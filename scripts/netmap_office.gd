@@ -271,7 +271,7 @@ static func build(nm: Node, v: VBoxContainer, dev: String) -> void:
 				if n.goal.fault == "wan" and n.goal.sub == 0 else "No known issues"))
 			nm._button(v, "Log a fault with the ISP (a technician visit is charged if no fault is found)", nm.act.bind("isp_fault", "ISP"), on)
 		"MODEM":
-			UI.label(v, "MODEM  ·  on the phone with %s, at the network cabinet" % n.caller, 14, UI.TEXT)
+			UI.wrap(UI.label(v, "MODEM  ·  on the phone with %s, at the network cabinet" % n.caller, 14, UI.TEXT))
 			if not n.modem_read:
 				nm._button(v, "Ask %s to read out the modem's lights" % n.caller, nm.read_modem, true)
 			else:
@@ -326,6 +326,7 @@ static func _fw(nm: Node, v: VBoxContainer, n: Dictionary, on: bool) -> void:
 		v.add_child(rr)
 		var l := UI.label(rr, "%s  %s" % ["ON " if r.on else "off", r.note], 13, Color("b8f5c8") if r.on else UI.MUTED)
 		l.add_theme_font_override("font", UI.mono())
+		UI.wrap(l).custom_minimum_size.x = 290.0  # long rules wrap: phones, and the split view with a second monitor
 		if r.on:
 			nm._button(rr, "Disable", nm.act.bind("rule_off", r.name), on)
 	if not n.allow_dns:

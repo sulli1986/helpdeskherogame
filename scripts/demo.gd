@@ -49,26 +49,58 @@ func start(m: Node) -> void:
 	# An Analyst I career (Day 21's +5% pay), one ticket short of 100 for Day 27's "Century".
 	var Ach := preload("res://scripts/achievements.gd")
 	main.career = {"coins": 8420, "shifts": 6, "solved": 99, "best": 2900, "rank": 1,
-		"ach": Ach.bit("first") | Ach.bit("promoted") | Ach.bit("round") | Ach.bit("solo"), "kinds": 0b10111011}
+		"ach": Ach.bit("first") | Ach.bit("promoted") | Ach.bit("round") | Ach.bit("solo"), "kinds": 0b10111011, "kit": 0}
 	main._ach_banner.offset_top = 290.0  # below the clip's title overlay and the top bar
 	main._ach_panel.offset_top = 240.0
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# Day 38: practice. Pick lockouts from the list, close one without doing the work (wrong, nothing lost),
-		# try the very same ticket again and get it right, then the shift review: every ticket and why.
+		# Day 39: spend your pay: buy the second monitor and the Identity course, then work a lockout with the
+		# ticket pinned above Accounts, the senior's first hint free and the course's extra pay on the result.
 		[0.0, func() -> void:
 			_show_menu()
-			main.practice.offset_top = 240.0
-			main.practice.offset_bottom = -180.0
-			main.review.offset_top = 240.0
-			main.review.offset_bottom = -180.0
-			main.show_practice()],
-		[1.8, func() -> void: _light_up(main.practice.kind_btns["lockout"])],
-		[2.6, _start_practice],
-		[REVIEW_AT, _show_review],
+			main.shop.offset_top = 240.0
+			main.shop.offset_bottom = -180.0
+			main.show_shop()],
+		[1.6, func() -> void: main.shop.press("monitor")],
+		[2.5, func() -> void: main.shop.press("monitor")],
+		[4.2, func() -> void: main.shop.press("identity")],
+		[5.1, func() -> void: main.shop.press("identity")],
+		[7.0, _start_kit_shift],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
+
+
+## Day 39: a shift with the new kit, opening on a verified caller's lockout.
+func _start_kit_shift() -> void:
+	main.shop.visible = false
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about one ticket
+	desk.calls_on = false
+	desk.gen_demo = {"lockout_again": false, "lockout_genuine": true, "lockout_exec": false}
+	desk.first_kind = "lockout"
+	main.start_shift()
+	desk.elapsed = 150.0
+	desk.solved = 3
+	desk.correct = 3
+	desk.cash = 760
+	var t: Dictionary = desk.current
+	var acc: Node = desk._accounts
+	var goal: Dictionary = t.acct.goal
+	t.demo_planned = true
+	_plan = [
+		[_ask_senior, 2.6],                                   # the first hint is free
+		[desk.show_tab.bind("accounts"), 0.1],
+		[_scroll_to.bind(acc), 2.6],                          # the ticket's notes stay above the user list
+		[acc.select.bind(goal.sam), 0.1],
+		[_scroll_to.bind(acc._profile), 2.6],                 # the mobile on file against the callback number
+		[acc.unlock, 1.1]]
+	if goal.reset:
+		_plan.append([acc.reset_password, 1.1])
+	if goal.must_change:
+		_plan.append([acc.set_must_change.bind(true), 1.1])
+	_plan.append([desk.answer.bind(0), RESULT_TIME + 9.0])
+	_auto = true
+	_step_t = 1.6
 
 
 const REVIEW_AT := 16.4     # Day 38: the shift review
@@ -307,7 +339,7 @@ func _end_daily() -> void:
 	main._ach_banner.visible = false
 	main._ach_banner_t = 0.0
 	main._daily_text.visible = true
-	main._daily_text.text = "Today's shift: $%s before your rank bonus, #3 of 38 on today's board" % main.UI.money(_base())
+	main._daily_text.text = "Today's shift: $%s before rank and course bonuses, #3 of 38 on today's board" % main.UI.money(_base())
 	main._daily_text.add_theme_color_override("font_color", main.UI.GOOD)
 	main._daily_text.add_theme_font_size_override("font_size", 19)
 

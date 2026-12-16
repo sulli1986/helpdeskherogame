@@ -11,6 +11,8 @@ const Achievements := preload("res://scripts/achievements.gd")
 
 const Practice := preload("res://scripts/practice.gd")
 const ShiftLog := preload("res://scripts/shift_log.gd")
+const Kit := preload("res://scripts/kit.gd")
+const Shop := preload("res://scripts/shop.gd")
 
 const CASH_SAVE_DELAY := 2.0  # save shortly after earning, batching quick tickets
 
@@ -21,6 +23,7 @@ var news: PanelContainer
 var sfx: Node
 var summary: PanelContainer
 var _summary_text: Label
+var _report_scroll: ScrollContainer
 var _promo_text: Label
 var _daily_text: Label            # Day 33: today's shift, on the shift report (place on today's board)
 var _daily_wait := false          # a finished go at today's shift is being posted
@@ -37,12 +40,15 @@ var _ach_list: VBoxContainer
 var practice: PanelContainer      # Day 38: pick a ticket type to practise
 var review: PanelContainer        # Day 38: every ticket of the last shift, and why it was right or wrong
 var _review_btn: Button
+var shop: PanelContainer          # Day 39: kit and training, bought with career pay
+var _shop_btn: Button
 var _practice_from_report := false  # practice started from the shift report: go back to it afterwards
 
 # Career (persisted). coins = career cash; that's what the leaderboard ranks.
 # rank = index into Career.RANKS (Day 21), earned at the end-of-shift promotion review.
 # ach / kinds (Day 27) = bitmasks of achievements earned and ticket kinds closed right (achievements.gd).
-var career := {"coins": 0, "shifts": 0, "solved": 0, "best": 0, "rank": 0, "ach": 0, "kinds": 0}
+# kit (Day 39) = bitmask of kit and courses bought (kit.gd works out what's left to spend).
+var career := {"coins": 0, "shifts": 0, "solved": 0, "best": 0, "rank": 0, "ach": 0, "kinds": 0, "kit": 0}
 var playtime := 0.0
 var _logged_in := false
 var _save_seq := 0  # bumps on every save; newest copy (server vs browser) wins on load
@@ -85,9 +91,15 @@ func _ready() -> void:
 		start_shift(daily))
 	title.achievements_requested.connect(show_achievements)
 	title.practice_requested.connect(show_practice)
+	title.shop_requested.connect(show_shop)
 	title.logout_requested.connect(func() -> void:
 		api.logout()
 		_logged_in = false
+		for k in career.keys():  # the next person at this screen starts as a fresh guest
+			career[k] = 0
+		playtime = 0.0
+		_save_seq = 0
+		_cash_save_timer = -1.0
 		title.show_logged_out())
 
 	add_child(preload("res://scripts/touch_scroll.gd").new())  # drag-to-scroll anywhere on phones
@@ -110,6 +122,9 @@ func _ready() -> void:
 	review = ShiftLog.new()
 	add_child(review)
 	review.practise.connect(start_practice)
+	shop = Shop.new()
+	add_child(shop)
+	shop.bought.connect(_on_bought)
 	practice = Practice.new()
 	add_child(practice)
 	practice.picked.connect(start_practice)
@@ -202,10 +217,12 @@ func start_shift(daily := false) -> void:
 	_ach_panel.visible = false
 	practice.visible = false
 	review.visible = false
+	shop.visible = false
 	desk.practice = ""
 	_ach_shift.clear()
 	_news_corner.visible = false  # it sat over the ticket on phones; V still opens What's new
 	desk.pay_mult = Career.pay_mult(int(career.rank))
+	desk.kit = int(career.get("kit", 0))
 	desk.daily = perth_day() if daily else -1
 	desk.daily_build = build_day
 	_daily_go = ""
@@ -216,6 +233,27 @@ func start_shift(daily := false) -> void:
 		_daily_go = "guest"  # started logged out: never posts, even if a resume logs in meanwhile
 	desk.start()
 	track("shift_start", {"mode": "member" if _logged_in else "guest", "daily": daily})
+
+
+# ------------------------------------------------------------------ kit and training (Day 39)
+func show_shop() -> void:
+	shop.open(career, "" if _logged_in or _demo else "You're a guest: log in to keep what you earn and buy.")
+	move_child(shop, -1)
+
+
+func _on_bought(id: String) -> void:
+	_sfx("promo")
+	track("kit_bought", {"id": id})
+	_unlocked(Achievements.on_login(career))  # "Fully equipped", once it's all bought
+	if _logged_in:
+		save_game()
+		title.show_logged_in(api.username, career)
+	_update_shop_btn()
+
+
+func _update_shop_btn() -> void:
+	_shop_btn.text = "Kit and training  ($%s to spend)" % UI.money(Kit.balance(career))
+	_shop_btn.add_theme_color_override("font_color", UI.GOOD if Kit.any_affordable(career) else UI.TEXT)
 
 
 # ------------------------------------------------------------------ practice (Day 38)
@@ -236,9 +274,11 @@ func start_practice(kind: String) -> void:
 	_ach_panel.visible = false
 	practice.visible = false
 	review.visible = false
+	shop.visible = false
 	_news_corner.visible = false
 	desk.daily = -1
 	desk.practice = kind
+	desk.kit = int(career.get("kit", 0))
 	desk.start()
 	track("practice_start", {"kind": kind})
 
@@ -306,7 +346,7 @@ func _on_daily(data: Dictionary) -> void:
 		return
 	var place := "#%d of %d on today's board" % [int(me.get("place", 0)), maxi(int(data.get("count", 0)), int(me.get("place", 0)))]
 	if data.get("kept", false):
-		_daily_text.text = "Today's shift: $%s before your rank bonus, %s" % [UI.money(int(me.score)), place]
+		_daily_text.text = "Today's shift: $%s before rank and course bonuses, %s" % [UI.money(int(me.score)), place]
 		_daily_text.add_theme_color_override("font_color", UI.GOOD)
 		track("daily_posted", {"place": int(me.get("place", 0))})
 	else:
@@ -317,9 +357,9 @@ func _post_daily(stats: Dictionary) -> void:
 	_daily_text.visible = true
 	_daily_text.add_theme_color_override("font_color", UI.ACCENT)
 	if not _logged_in or _daily_go == "guest":
-		_daily_text.text = "Today's shift: $%s before rank bonus. Log in before your next go to get on today's board" % UI.money(int(stats.base))
+		_daily_text.text = "Today's shift: $%s before rank and course bonuses. Log in before your next go to get on today's board" % UI.money(int(stats.base))
 		return
-	_daily_text.text = "Today's shift: $%s before your rank bonus. Putting it on today's board..." % UI.money(int(stats.base))
+	_daily_text.text = "Today's shift: $%s before rank and course bonuses. Putting it on today's board..." % UI.money(int(stats.base))
 	_daily_wait = true
 	api.post_daily({"day": int(stats.daily), "v": build_day, "go": _daily_go, "score": int(stats.base),
 		"correct": int(stats.correct), "worked": int(stats.solved), "rep": int(stats.rep)})
@@ -368,6 +408,7 @@ func _on_shift_ended(stats: Dictionary) -> void:
 	var wrong: int = desk.history.filter(func(e: Dictionary) -> bool: return not e.ok).size()
 	_review_btn.visible = not desk.history.is_empty()
 	_review_btn.text = "Review your tickets%s" % ("  (%d went wrong)" % wrong if wrong > 0 else "")
+	_update_shop_btn()
 	_daily_text.visible = false
 	if int(stats.get("daily", -1)) >= 0 and not _demo:
 		_post_daily(stats)
@@ -382,7 +423,7 @@ func _on_logged_in(_username: String, save: Dictionary) -> void:
 	var local: Dictionary = api.load_local()
 	var server_rank: Variant = save.get("rank")  # kept: an older day build's local copy has no rank
 	var newer_locally := int(local.get("seq", -1)) > int(save.get("seq", 0))
-	var server_bits := [int(save.get("ach", 0)), int(save.get("kinds", 0))]  # Day 27: bitmasks, kept from both copies
+	var server_bits := [int(save.get("ach", 0)), int(save.get("kinds", 0)), int(save.get("kit", 0))]  # bitmasks, kept from both copies
 	if newer_locally:
 		save = local
 	_save_seq = int(save.get("seq", 0))
@@ -390,6 +431,10 @@ func _on_logged_in(_username: String, save: Dictionary) -> void:
 		career[k] = int(save.get(k, 0))
 	career["ach"] = int(career.ach) | server_bits[0] | int(local.get("ach", 0))
 	career["kinds"] = int(career.kinds) | server_bits[1] | int(local.get("kinds", 0))
+	career["kit"] = int(career.kit) | server_bits[2] | int(local.get("kit", 0))
+	if desk.running and desk.practice != "":  # opened from a Field guide link before the saved login came back
+		desk.kit = int(career.kit)
+		desk._relayout()
 	# Saves from before Day 21 have no rank: start at the rank their ticket count already covers.
 	# A rank in either copy wins (the higher one); only when neither has one is it set from tickets.
 	var ranks: Array = [save.get("rank"), server_rank].filter(func(v: Variant) -> bool: return v != null)
@@ -400,6 +445,8 @@ func _on_logged_in(_username: String, save: Dictionary) -> void:
 	_request_boards()  # today's board again, now with this player's own go
 	if newer_locally:
 		save_game()  # push the newer copy back up
+	if shop.visible:  # opened before the saved login came back
+		show_shop()
 
 
 func save_game() -> void:
@@ -437,19 +484,30 @@ func track(event: String, data: Dictionary = {}) -> void:
 func _build_summary() -> void:
 	summary = PanelContainer.new()
 	summary.visible = false
-	summary.set_anchors_preset(Control.PRESET_CENTER)
-	summary.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	summary.grow_vertical = Control.GROW_DIRECTION_BOTH
 	summary.custom_minimum_size = Vector2(420, 0)
 	summary.add_theme_stylebox_override("panel", UI.box(UI.PANEL.lightened(0.05), 12, 26, UI.ACCENT))
-	add_child(summary)
+	var centre := CenterContainer.new()  # keeps it centred as _fit_report() changes its height
+	centre.set_anchors_preset(Control.PRESET_FULL_RECT)
+	centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(centre)
+	centre.add_child(summary)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	summary.add_child(v)
 	UI.label(v, "Shift report", 26, UI.ACCENT)
-	_summary_text = UI.wrap(UI.label(v, "", 17, UI.TEXT))
-	_promo_text = UI.wrap(UI.label(v, "", 15, UI.MUTED))  # the promotion review (career.gd)
-	_daily_text = UI.wrap(UI.label(v, "", 15, UI.ACCENT))
+	# The text scrolls when the screen is too short for it, so the buttons under it are always in reach.
+	_report_scroll = ScrollContainer.new()
+	_report_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(_report_scroll)
+	var text := VBoxContainer.new()
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.add_theme_constant_override("separation", 12)
+	_report_scroll.add_child(text)
+	text.minimum_size_changed.connect(_fit_report)
+	get_viewport().size_changed.connect(_fit_report)
+	_summary_text = UI.wrap(UI.label(text, "", 17, UI.TEXT))
+	_promo_text = UI.wrap(UI.label(text, "", 15, UI.MUTED))  # the promotion review (career.gd)
+	_daily_text = UI.wrap(UI.label(text, "", 15, UI.ACCENT))
 	_daily_text.visible = false
 	_review_btn = Button.new()
 	_review_btn.custom_minimum_size = Vector2(0, 44)
@@ -458,6 +516,10 @@ func _build_summary() -> void:
 		review.open(desk.history)
 		move_child(review, -1))
 	v.add_child(_review_btn)
+	_shop_btn = Button.new()
+	_shop_btn.custom_minimum_size = Vector2(0, 44)
+	_shop_btn.pressed.connect(show_shop)
+	v.add_child(_shop_btn)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	v.add_child(row)
@@ -482,6 +544,13 @@ func _build_summary() -> void:
 	ach.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ach.pressed.connect(show_achievements)
 	row.add_child(ach)
+
+
+## The shift report is as tall as its text, up to what fits with the title and buttons around it.
+func _fit_report() -> void:
+	var want: float = _report_scroll.get_child(0).get_combined_minimum_size().y
+	var rest: float = summary.get_combined_minimum_size().y - _report_scroll.custom_minimum_size.y
+	_report_scroll.custom_minimum_size.y = clampf(get_viewport_rect().size.y - rest - 16.0, 60.0, maxf(want, 60.0))
 
 
 # ------------------------------------------------------------------ achievements (Day 27)

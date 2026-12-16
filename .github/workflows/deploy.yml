@@ -69,6 +69,7 @@ jobs:
           ~/godot/godot --headless --import --quit || true
           ~/godot/godot --headless -s tools/test_tickets.gd
           ~/godot/godot --headless -s tools/test_practice.gd
+          ~/godot/godot --headless -s tools/test_kit.gd
 
       - name: Export
         run: |
