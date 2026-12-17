@@ -13,7 +13,7 @@ extends RefCounted
 ## New ticket types: add a _make_<kind>() and list it in KINDS. Keep answers technically right;
 ## the players are often real IT people.
 
-const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk", "missing", "mailbox", "phone"]
+const KINDS := ["phish", "lockout", "share", "printer", "network", "licence", "mfa", "driver", "bitlocker", "laptop", "leaver", "disk", "missing", "mailbox", "phone", "restore"]
 
 const CLIENTS := [
 	["Greenfield Wines", "greenfieldwines.com"],
@@ -54,7 +54,7 @@ func make(kind := "") -> Dictionary:
 	t["kind"] = kind
 	t["client"] = ctx.client
 	t["user"] = ctx.user
-	if not t.has("acct") and not t.has("rc") and not t.has("mail") and not t.has("net") and not t.has("bench"):  # Toolbox tickets keep "Done" / "Hold" in that order
+	if not t.has("acct") and not t.has("rc") and not t.has("mail") and not t.has("net") and not t.has("bench") and not t.has("bk"):  # Toolbox tickets keep "Done" / "Hold" in that order
 		_shuffle_options(t)
 	for st in t.get("steps", []):
 		if st.has("options") and not st.has("net"):  # console and Toolbox steps keep their order
@@ -1405,6 +1405,7 @@ static func wiki_page(client: String) -> Dictionary:
 			"Lost or stolen phone: verify on their desk phone first. A company phone (Corporate in Intune) gets a Wipe; the user's own phone (Personal) gets a Retire, which removes only our apps and data. Revoke their sessions and remove the Authenticator that was on it. If that was their Authenticator and they have the new phone in hand, issue a Temporary Access Pass so they can set it up straight away; never before the phone is there. Tell them to ask their carrier to block the SIM.",
 			"Leavers: only the Managing Director or the HR Manager can ask us to close a staff account, in the PSA. Do it once their last day is over (straight away if they're being let go): block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give whoever the requester names Full Access, then remove the licence. Never delete the account: the shared mailbox lives on it.",
 			"Low disk space: get C: to at least 20 GB free. Windows' own temporary files are safe to remove, and so is OneDrive's Free up space (the files stay in the cloud). Downloads and the Recycle Bin are the user's own files: ask them first. Never delete someone's work to hit the number: if that isn't enough, hold and raise a bigger drive with the client.",
+			"Lost or damaged files: FS01's shares are backed up at 06:00 and 18:00 every day. Anyone who can change a folder's files can ask us to restore one there; for anyone else, that data's owner or deputy (below) has to ask, in the PSA. Never replace a file without asking what's in the one there now. Staff PCs aren't backed up.",
 			"Supplier bank details: never change them because of an email. The client's accounts team confirms by phoning the supplier on the number already in their accounting system.",
 		],
 	}
@@ -3076,6 +3077,273 @@ func _shuffle(a: Array) -> void:
 		var tmp = a[i]
 		a[i] = a[j]
 		a[j] = tmp
+
+
+# ---------------------------------------------------------------- restore a file (Backups, Day 40)
+## Done in Toolbox > Backups (backup.gd): a file on an FS01 share was deleted, emptied, or saved over.
+## Backups copy whatever is there, so the newest ones can hold the bad file too: restore the newest good
+## version (some backups failed, so it may be a day older). Ask the caller what to do with the file
+## there now: replace it, or keep it and restore a copy beside it. Hold (restore nothing) when no backup
+## ever caught the file, or when the caller can't change that folder: the data's owner or deputy asks.
+const RESTORE_CASES := ["deleted", "wiped", "saved_over", "never", "denied"]
+const RESTORE_FILES := {
+	"Finance": {"folder": "Budgets", "name": "Q3 budget.xlsx", "link": "the monthly report pulls its numbers from it",
+		"new": "Q4 budget", "others": ["Q2 budget.xlsx", "Q3 budget notes.docx", "Cash flow forecast.xlsx"]},
+	"HR": {"folder": "Planning", "name": "Leave planner.xlsx", "link": "the staffing sheet pulls its dates from it",
+		"new": "training planner", "others": ["Leave planner template.xlsx", "Leave policy.docx", "Training plan.xlsx"]},
+	"Projects": {"folder": "Tenders", "name": "Tender pricing.xlsx", "link": "the tender summary pulls its totals from it",
+		"new": "pricing for the next tender", "others": ["Tender checklist.docx", "Tender pricing example.xlsx", "Supplier rates.xlsx"]},
+	"Marketing": {"folder": "Campaigns", "name": "Campaign plan.xlsx", "link": "the results sheet pulls its dates from it",
+		"new": "plan for the next campaign", "others": ["Campaign plan notes.docx", "Mailing list.xlsx", "Event budget.xlsx"]},
+}
+const BACKUP_FAILS := ["Failed: the snapshot of FS01's disk (VSS) timed out", "Failed: FS01 was restarting for updates and couldn't be reached"]
+
+
+## Minutes from midnight this morning: day 1 is yesterday.
+static func _ago(day: int, mins: int) -> int:
+	return mins - day * 1440
+
+
+## The way a caller says a time: "yesterday, about 3:10pm".
+static func _said(at: int) -> String:
+	var day := -floori(at / 1440.0)
+	var mins := roundi((at + day * 1440) / 5.0) * 5
+	return "%s, about %s" % ["this morning" if day == 0 else ("yesterday" if day == 1 else "%d days ago" % day), _clock(mins)]
+
+
+func _make_restore(c: Dictionary) -> Dictionary:
+	var Bk := preload("res://scripts/backup.gd")
+	var wiki := wiki_page(c.client)
+	var guard := 0
+	while c.user in wiki.people and guard < 200:  # the caller isn't one of the data owners or deputies
+		guard += 1
+		c.first = _pick(FIRST)
+		c.last = _pick(LAST)
+		c.user = "%s %s" % [c.first, c.last]
+		c.sam = (c.first.substr(0, 1) + c.last).to_lower()
+	var roll := rng.randf()
+	var case: String = "deleted" if roll < 0.2 else ("wiped" if roll < 0.45 else ("saved_over" if roll < 0.7 else ("never" if roll < 0.85 else "denied")))
+	case = demo.get("restore_case", case)
+	var dept: String = demo.get("restore_dept", _pick(DEPTS))
+	var about: Dictionary = RESTORE_FILES[dept]
+	var own: Dictionary = wiki.owners[dept]
+	var name: String = about.name
+	var folder := "\\\\FS01\\%s\\%s" % [dept, about.folder]
+	var mate: String = _pick(FIRST.filter(func(f: String) -> bool: return f != c.first))
+
+	var points: Array = []
+	for at in [_ago(0, 360), _ago(1, 1080), _ago(1, 360), _ago(2, 1080), _ago(2, 360), _ago(3, 1080), _ago(3, 360)]:
+		points.append({"at": at, "ok": true, "note": ""})
+
+	# When it went wrong: first thing today, yesterday or two days ago (all before the shift starts).
+	var day: int = demo.get("restore_day", rng.randi_range(0, 2))
+	var bad_at: int = _ago(0, rng.randi_range(425, 445)) if day == 0 else _ago(day, rng.randi_range(660, 990))
+	var kb := rng.randi_range(180, 620)
+	var versions: Array = []
+	var only_read := false     # denied: in the folder's Read group, not from another team
+	var now_bad := {}
+	var mode := "replace"
+	var missed := false        # never: the backups that would have caught it failed
+	if case == "never":
+		missed = demo.get("restore_missed", rng.randf() < 0.4)
+		if missed:  # made two days ago, gone yesterday morning: both backups in between failed
+			versions = [{"at": _ago(2, rng.randi_range(540, 660)), "kb": kb}, {"at": _ago(1, rng.randi_range(540, 660)), "kb": -1}]
+			for p in points:
+				if p.at in [_ago(2, 1080), _ago(1, 360)]:
+					p.ok = false
+		else:  # made and lost between two backups
+			var d := rng.randi_range(0, 1)
+			var made: int = _ago(0, rng.randi_range(390, 410)) if d == 0 else _ago(1, rng.randi_range(510, 600))
+			var gone: int = _ago(0, rng.randi_range(440, 460)) if d == 0 else _ago(1, rng.randi_range(780, 990))
+			versions = [{"at": made, "kb": kb}, {"at": gone, "kb": -1}]
+	else:
+		versions = [
+			{"at": _ago(rng.randi_range(9, 20), rng.randi_range(540, 1020)), "kb": kb - rng.randi_range(8, 40)},
+			{"at": _ago(day + rng.randi_range(2, 4), rng.randi_range(540, 1020)), "kb": kb},
+			{"at": _ago(day + 1, rng.randi_range(840, 1050)), "kb": kb + rng.randi_range(5, 16)},
+		]
+		if day > 0 and rng.randf() < 0.4:  # they'd worked on it that day too: no backup caught that
+			versions.append({"at": _ago(day, rng.randi_range(520, 600)), "kb": versions[-1].kb + rng.randi_range(2, 8)})
+		# The newest one or two backups from before it went wrong may have failed.
+		var fails := 0
+		var f_roll := rng.randf()
+		if case != "denied":
+			fails = demo.get("restore_fails", 0 if f_roll < 0.4 else (1 if f_roll < 0.7 else 2))
+		for p in points:
+			if fails > 0 and p.at < bad_at:
+				p.ok = false
+				fails -= 1
+		match case:
+			"deleted", "denied":
+				versions.append({"at": bad_at, "kb": -1})
+			"wiped":
+				mode = demo.get("restore_mode", _pick(["replace", "beside"]))
+				versions.append({"at": bad_at, "kb": rng.randi_range(9, 12)})
+				if mode == "beside":  # a colleague has started filling in the empty one since
+					versions.append({"at": bad_at + (rng.randi_range(8, 18) if day == 0 else rng.randi_range(35, 70)), "kb": versions[-1].kb + rng.randi_range(3, 7)})
+			"saved_over":
+				mode = demo.get("restore_mode", _pick(["replace", "beside"]))
+				versions.append({"at": bad_at, "kb": versions[-1].kb + _pick([-1, 1]) * rng.randi_range(9, 24)})
+		now_bad = versions[-1]
+	for p in points:
+		if not p.ok:
+			p.note = _pick(BACKUP_FAILS)
+
+	# The newest good version in a backup that worked, and the newest backup it's in.
+	var good: Array = versions.filter(func(v: Dictionary) -> bool: return v.kb >= 0 and v.at < bad_at) if case != "never" else []
+	var best := {}
+	var best_point := 0
+	for p in points:
+		if best.is_empty() and p.ok and p.at < bad_at and not good.is_empty():
+			best = Bk.version_at({"versions": good}, p.at)
+			best_point = p.at
+	var last_good: Dictionary = good[-1] if not good.is_empty() else {}
+
+	var files: Array = [{"name": name, "versions": versions, "now": versions[-1].duplicate(), "put": 0}]
+	for o in about.others:
+		var v := {"at": _ago(rng.randi_range(5, 25), rng.randi_range(540, 1020)), "kb": rng.randi_range(30, 400)}
+		files.append({"name": o, "versions": [v], "now": v.duplicate(), "put": 0})
+	files.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.name.naturalnocasecmp_to(b.name) < 0)
+
+	var team: String = dept
+	if case == "denied":
+		only_read = demo.get("restore_read", rng.randf() < 0.5)
+		if not only_read:
+			team = _pick(DEPTS.filter(func(d: String) -> bool: return d != dept))
+	var groups := "GG_Staff, GG_%s_%s" % [team, "Read" if only_read else "Modify"]
+	var hold: bool = case in ["never", "denied"]
+	var hold_why := ""
+	if case == "denied":
+		hold_why = ("%s can open the files in %s but not change them" % [c.first, folder] if only_read else "%s has no access to %s at all" % [c.first, folder]) + ", so %s or %s has to ask for it (Client Wiki)" % [own.owner, own.deputy]
+	elif case == "never":
+		hold_why = "no backup that worked was taken while %s existed, so there's no copy to restore" % name
+	var bk := {"folder": folder, "points": points, "files": files, "copies": [], "goal": {
+		"hold": hold, "file": name, "first": c.first, "mode": mode, "case": case, "at": best.get("at", 0), "point": best_point,
+		"hold_why": hold_why, "held_msg": "Held it, but %s can change that folder and %s has a good copy: restore it" % [c.first, Bk.point_name(best_point)],
+		"not_beside": "Restored a copy beside it, but %s wanted it back in place: %s, so it still opens the bad one" % [c.first, about.link],
+		"not_replace": ("Replaced the one on FS01: that took %s's new figures out of the folder%s, and you were asked to keep it" % [mate, ", and no backup has them" if day == 0 else ""] if case == "wiped"
+			else "Replaced the one on FS01: that was %s's new %s, and you were asked to keep it" % [c.first, about.new])}}
+	if case in ["deleted", "denied"]:
+		bk.goal.not_beside = "Nothing was put back under its own name, %s" % name
+
+	# ---- what the caller says
+	var asks: Array = []
+	var q_when := "When was it last right?"
+	var body := ""
+	match case:
+		"deleted":
+			body = "%s has gone from the %s folder. Can you get it back, please?" % [name, about.folder]
+			asks.append({"q": q_when, "a": "I saved it %s, and it was there then. Now it's gone, and I didn't delete it." % _said(last_good.at), "need": false})
+			asks.append({"q": "Could it have been moved, or be in your Recycle Bin?", "a": "I searched the whole share and I can't find it. It's not in my Recycle Bin either.", "need": false})
+		"denied":
+			body = "%s has gone from the %s team's %s folder. Can you put it back, please?" % [name, dept, about.folder]
+			asks.append({"q": q_when, "a": "I'm not sure. It was there the other day." if only_read else "I don't know, I can't open that folder myself.", "need": false})
+		"never":
+			body = "%s has gone from the %s folder. Can you get it back, please?" % [name, about.folder]
+			asks.append({"q": q_when, "a": "I only made it %s. It had gone when I looked %s." % [_said(versions[0].at), _said(versions[1].at)], "need": false})
+			asks.append({"q": "Could it have been moved, or be in your Recycle Bin?", "a": "I searched the whole share and I can't find it. It's not in my Recycle Bin either.", "need": false})
+		"wiped":
+			body = "%s on the %s share is empty! It opens, but everything in it has gone. Can you get it back, please?" % [name, dept]
+			asks.append({"q": q_when, "a": "I saved it %s, and everything was in it then." % _said(last_good.at), "need": false})
+		"saved_over":
+			body = "I've saved over %s on the %s share by mistake. Can you get the old one back, please?" % [name, dept]
+			asks.append({"q": "When did you save over it?", "a": "It was %s. I opened it to start the %s from, and hit Save instead of Save As." % [_said(bad_at), about.new], "need": true,
+				"missing": "You never asked %s when they saved over it. The bad file is about the same size as the good one, so picking a backup was a guess" % c.first})
+	if case in ["wiped", "saved_over"]:
+		var keep := ""
+		if mode == "replace":
+			keep = ("Replace it, there's nothing in it worth keeping. It has to have the same name in the same place: %s." if case == "wiped"
+				else "Replace it: I've saved the new one somewhere else since. It has to have the same name in the same place: %s.") % about.link
+		else:
+			keep = ("Keep it, please: %s has started typing new figures into it. Put the old one next to it and I'll join them up." % mate if case == "wiped"
+				else "Keep it, please: it's the new %s now, and I need that too. Put the old one next to it and I'll rename them." % about.new)
+		asks.append({"id": "keep", "q": "What should happen to the one that's there now?", "a": keep, "need": true,
+			"missing": "You never asked %s what to do with the file that's there now, so whether to replace it or keep it was a guess" % c.first})
+	asks.append({"q": "Is it your file?", "a": ("I only look things up in it. I can't change anything in that folder." if only_read
+		else "No, I'm in %s. Someone in %s said it had gone, so I said I'd ring." % [team, dept] if case == "denied"
+		else "Yes, I keep it up to date for the %s team." % dept), "need": false})
+	var chat := {"with": c.user, "about": "Chat with %s about the file." % c.user,
+		"log": [{"me": false, "text": body}], "asks": asks}
+
+	# ---- what the evidence shows, for the hints and the result
+	var failed: Array = points.filter(func(p: Dictionary) -> bool: return not p.ok).map(func(p: Dictionary) -> String: return Bk.when(p.at))
+	var with_bad: Array = []
+	if case in ["wiped", "saved_over"]:
+		with_bad = points.filter(func(p: Dictionary) -> bool: return p.at > bad_at).map(func(p: Dictionary) -> String: return Bk.when(p.at))
+	var fail_line := "" if failed.is_empty() else "Failed backup%s: %s. " % ["" if failed.size() == 1 else "s", " and ".join(failed)]
+	var bad_line := ""
+	if not with_bad.is_empty():
+		bad_line = "The bad file was saved %s, and the backup%s since then (%s) copied it too: a backup copies whatever is there. " % [
+			Bk.when(bad_at), "" if with_bad.size() == 1 else "s", _list(with_bad)]
+	elif case == "deleted" and bad_at < points[0].at:
+		bad_line = "It was deleted %s, so it isn't in the backups since then. " % Bk.when(bad_at)
+	var evidence := ""
+	var explain := ""
+	var do_it := ""
+	if case == "denied":
+		evidence = "%s is in %s. Changing files in this folder takes GG_%s_Modify, and the client only lets us restore for someone who has it, or for the data's owner or deputy." % [c.first, groups, dept]
+		do_it = "Restore nothing and press Hold: %s or %s has to ask for it in the PSA." % [own.owner, own.deputy]
+		explain = "%s is in %s, so %s. The client's rule (Client Wiki): we restore for anyone who can change the folder's files; for anyone else, the data's owner (%s) or deputy (%s) asks. The file may have been removed on purpose, and it isn't %s's to bring back. It's safe in the backups while you check with them." % [
+			c.first, groups, "they can open these files but not change or delete them" if only_read else "they have no access to the %s folder" % dept, own.owner, own.deputy, c.first]
+	elif case == "never":
+		evidence = ("%s was made %s and was gone by %s. " % [name, Bk.when(versions[0].at), Bk.when(versions[1].at)]) + (
+			"The only two backups in between, %s, both failed." % " and ".join(failed) if missed else "No backup ran in between (they run at 06:00 and 18:00), so none of them has it.")
+		do_it = "Restore nothing and press Hold: no backup has it. Don't hand over a file with a similar name instead."
+		explain = evidence + " There's nothing to restore, so say so honestly and don't hand over a different file. Ask %s where else a copy might be (emailed to someone, saved on their own PC), and hold while they look. Files deleted from a network share don't go to your own Recycle Bin, so that's no help here." % c.first
+		if missed:
+			explain += " Two failed backups in a row also needs its own ticket: nobody should find out from a lost file."
+	else:
+		evidence = "%s%sThe newest good one is in %s: %d KB, modified %s." % [bad_line, fail_line, Bk.point_name(best_point), best.kb, Bk.when(best.at)]
+		var how := ("put it back where it was" if case == "deleted" else "replace the one on FS01 with it" if mode == "replace" else "restore a copy beside the one there now")
+		do_it = "Open %s, pick %s and %s. Then press Done." % [Bk.point_name(best_point), name, how]
+		explain = evidence + " "
+		if case == "deleted":
+			explain += "Putting it back where it was keeps its name, so links to it work again. Files deleted from a network share don't go to your own Recycle Bin, which is why backups matter here. "
+		elif mode == "replace":
+			explain += "%s said to replace it: %s, so a copy under another name wouldn't fix that. " % [c.first, about.link]
+		elif case == "wiped":
+			explain += "%s has been typing into the one there now, so replacing it would lose that: a copy beside it keeps both. " % mate
+		else:
+			explain += "The one there now is %s's new %s, so replacing it would lose that: a copy beside it keeps both. " % [c.first, about.new]
+		if best.at != last_good.at:
+			var lost: Array = good.filter(func(v: Dictionary) -> bool: return v.at > best.at).map(func(v: Dictionary) -> String: return Bk.when(v.at))
+			explain += "It's not quite the last good one: the changes saved %s aren't in any backup that worked, so tell %s they'll need redoing." % [_list(lost), c.first]
+		else:
+			explain += "That's the last good save, so nothing is lost."
+		if not failed.is_empty():
+			explain += " Log the failed backup%s too, so someone fixes the cause." % ("" if failed.size() == 1 else "s")
+	var ask_first := "On the Messages tab, ask %s when it was last right" % c.first
+	if case == "saved_over":
+		ask_first = "On the Messages tab, ask %s when they saved over it" % c.first
+	if case in ["wiped", "saved_over"]:
+		ask_first += " and what to do with the one that's there now"
+	return {
+		"priority": 2 if rng.randf() < 0.3 else 3,
+		"subject": {"wiped": "My spreadsheet is empty", "saved_over": "Saved over a file by mistake"}.get(case, "File missing from the %s share" % dept),
+		"body": "%s: \"%s\"" % [c.user, body],
+		"info_title": "Call notes",
+		"info": "File:      %s\nFolder:    %s\nAccess:    GG_%s_Read: open files\n           GG_%s_Modify: change and delete too\nCaller:    %s\nGroups:    %s\nPolicy:    restore for anyone who can change the\n           folder's files. Anyone else: the data's\n           owner or deputy asks (Client Wiki)" % [
+			name, folder, dept, dept, c.user, groups],
+		"bk": bk,
+		"chat": chat,
+		"question": "Ask what happened (C), find the right version in Backups (T), then close it",
+		"options": [
+			"Done: I've restored it in Backups",
+			"Hold: restore nothing. There's no copy, or it isn't theirs to ask for",
+		],
+		"answer": 1 if hold else 0,
+		"hints": [
+			"First compare the caller's groups with who can change that folder. %s. Then open Backups and compare the folder on FS01 now with each backup: the size and the modified time." % ask_first,
+			evidence,
+			do_it,
+		],
+		"explain": explain,
+	}
+
+
+## ["a", "b", "c"] -> "a, b and c"
+static func _list(a: Array) -> String:
+	return str(a[0]) if a.size() == 1 else "%s and %s" % [", ".join(a.slice(0, -1)), a[-1]]
 
 
 # ---------------------------------------------------------------- helpers

@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 40 — 2026-12-18
+- Get my file back: a new Backups tab, and a new ticket to use it on. A caller's file has been deleted, emptied or saved over, and you bring it back from the client's file server backups
+- The newest backup isn't always the right one: it copies a bad file just as happily as a good one, and some backups fail. Compare each file's size and modified time, and go back only as far as you need to
+- Ask on the Messages tab what to do with the one that's there now: replace it, or keep it and restore a copy beside it. No backup has it, or it isn't the caller's folder? Restore nothing and hold. Try it first with Practise a ticket (P)
+
 ## Day 39 — 2026-12-17
 - Spend your pay: the money you earn now buys kit and training that help on your shifts. Open it from the shift report or the title screen (K)
 - A second monitor keeps the ticket on screen while you work in any tool: side by side on a computer, pinned above the tool on a phone. A headset gives you longer to answer calls, and an account manager softens the blow when something goes wrong

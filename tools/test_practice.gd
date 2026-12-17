@@ -107,7 +107,7 @@ func _initialize() -> void:
 func _face(t: Dictionary) -> String:
 	var d := {}
 	for k in ["id", "kind", "priority", "client", "user", "subject", "body", "info", "question", "options", "answer", "explain",
-			"acct", "rc", "mail", "net", "bench", "chat", "term"]:
+			"acct", "rc", "mail", "net", "bench", "bk", "chat", "term"]:
 		if k == "id":
 			continue
 		if t.has(k):

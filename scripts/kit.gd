@@ -18,7 +18,7 @@ const LIST := [
 		"about": "Pick up from anywhere in the office: calls ring for 20 seconds before they go to voicemail, not 12."},
 	{"id": "identity", "name": "Identity course", "price": 4000,
 		"kinds": ["lockout", "share", "mailbox", "licence", "leaver", "mfa", "bitlocker", "phone"]},
-	{"id": "networks", "name": "Networks course", "price": 2500, "kinds": ["network", "metoo", "printer"]},
+	{"id": "networks", "name": "Networks course", "price": 2500, "kinds": ["network", "metoo", "printer", "restore"]},
 	{"id": "devices", "name": "Devices course", "price": 2500, "kinds": ["driver", "disk", "laptop"]},
 	{"id": "mail", "name": "Mail course", "price": 2000, "kinds": ["phish", "missing"]},
 	{"id": "manager", "name": "Account manager", "price": 8000,

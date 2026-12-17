@@ -10,7 +10,7 @@ const Tickets := preload("res://scripts/tickets.gd")
 const WHERE := {"phish": "Mail Console", "lockout": "Accounts", "share": "Accounts and Client Wiki", "printer": "Network Map",
 	"network": "Command prompt and Network Map", "licence": "Accounts", "mfa": "Accounts", "driver": "Remote Control",
 	"bitlocker": "Accounts", "laptop": "Imaging Bench", "leaver": "Accounts", "disk": "Remote Control",
-	"missing": "Mail Console", "mailbox": "Accounts and Client Wiki", "phone": "Accounts"}
+	"missing": "Mail Console", "mailbox": "Accounts and Client Wiki", "phone": "Accounts", "restore": "Backups"}
 
 var kind_btns := {}  # kind -> Button (the demo presses one)
 var _list: VBoxContainer

@@ -48,7 +48,7 @@ SECTIONS = [
         "game": [
             "Tickets arrive in the queue with an SLA timer. Work the most urgent first; a fast correct fix pays up to 50% more.",
             "Most tickets are worked in a tool on its own tab beside the ticket (Accounts, Remote Control, Mail Console, "
-            "Network Map, Imaging Bench), then closed on the Ticket tab with Done, Hold or Refuse.",
+            "Network Map, Imaging Bench, Backups), then closed on the Ticket tab with Done, Hold or Refuse.",
             "The Messages tab is where you ask the caller for details the ticket leaves out, and the Client Wiki tab holds "
             "each client's own notes: who owns which files, procedures, servers and the laptop standard.",
             "Ask a Senior gives up to three hints per step, from where to look to exactly what to do. Each costs a quarter of that step's pay, or the first is free if you've bought the course for that kind of ticket (not on Today's shift).",
@@ -451,6 +451,38 @@ SECTIONS = [
         ],
     },
     {
+        "id": "restore", "title": "Getting a lost or damaged file back",
+        "ticket": "File missing from the Finance share / My spreadsheet is empty / Saved over a file by mistake",
+        "real": [
+            "Most restores are one file that someone deleted, emptied or saved over. A file deleted from a network "
+            "share on another computer doesn't go to the user's own Recycle Bin, so the server's backups (or its shadow copies, "
+            "which Windows shows users as Previous Versions, if they're turned on) are where it comes back from.",
+            "The newest backup isn't always the right one. A backup copies whatever is there when it runs, so if a "
+            "spreadsheet was emptied yesterday afternoon, last night's backup has the empty one. The file's size and "
+            "modified time in each backup show where the good version ends, and what the user remembers narrows it "
+            "down. When the bad file is about the same size as the good one, their memory may be all there is.",
+            "How often backups run decides how much work is lost. With backups at 06:00 and 18:00, something made at "
+            "nine and deleted at three was never backed up at all. How much work a "
+            "client accepts losing is their recovery point objective (RPO), and it decides how often backups need to run. Backups also fail, which is why MSPs check "
+            "every client's backup results daily and test restores, instead of finding out from a lost file.",
+            "Before restoring over a file, ask what's in the one that's there now. Someone may have kept working in "
+            "it, and then a copy beside it is the safe choice. If other files link to it by name, the good version "
+            "has to go back under the same name in the same place.",
+        ],
+        "game": [
+            "Compare the caller's groups with the folder's access. They need Modify on that folder; otherwise the data's owner or deputy (Client Wiki) has to ask, so restore nothing and hold.",
+            "On Messages, ask when it went wrong or was last right, and what to do with the one that's there now.",
+            "On the Backups tab, open On FS01 now, then each backup, and compare the file's size and modified time. Use the newest good version. Some backups failed, so it may be in an older one.",
+            "Pick the file, then put it back, replace the one there now, or restore a copy beside it, as the caller asked. Then press Done.",
+            "In none of the backups? It was made and lost between two of them, or the ones that would have caught it failed. Restore nothing and hold.",
+        ],
+        "avoid": [
+            "Restoring the newest backup without looking: it may hold the same empty or wrong file.",
+            "Going back further than you need to, which throws away good work.",
+            "Replacing a file someone has kept working in, or leaving a copy under another name when it's needed in place.",
+        ],
+    },
+    {
         "id": "laptop", "title": "Setting up a laptop with Autopilot",
         "ticket": "Laptop for a new starter / Replacement laptop",
         "real": [
@@ -494,6 +526,9 @@ GLOSSARY = [
     ("Autopilot", "Windows' self-service laptop setup: register the hardware hash and group tag, and the laptop configures itself."),
     ("Account lockout", "After too many wrong passwords the domain locks the account for a while, or until the helpdesk unlocks it. Event 4740 records each lockout and the computer the bad passwords came from."),
     ("RADIUS / NPS", "RADIUS is how Wi-Fi (and VPNs) check a user name and password against the directory; NPS is the Windows Server role that does it."),
+    ("Restore point", "One backup's copy of a server or its files, as they were when it ran. Also called a recovery point."),
+    ("RPO", "Recovery point objective: the most recent work a client accepts losing, in hours. It decides how often backups run."),
+    ("VSS / shadow copies", "Windows' Volume Shadow Copy Service: takes a snapshot of a disk so open files can be backed up, and can keep earlier versions of shared files (Previous Versions)."),
     ("Least privilege", "Giving each person only the access their job needs, and nothing more."),
 ]
 

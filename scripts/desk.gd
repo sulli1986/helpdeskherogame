@@ -2,7 +2,7 @@ extends Control
 ## One helpdesk shift. Tickets queue on the left (top in portrait), the open ticket on the right.
 ## Answer with the option buttons or keys 1-4, Enter for the next ticket, Tab / arrows to switch.
 ## Toolbox: each tool is its own tab beside the Ticket tab (like a separate admin app). T switches
-## between the ticket and the tool it needs (Accounts, Remote Control, Mail Console, Network Map or Imaging Bench). Tickets fixed in a tool are
+## between the ticket and the tool it needs (Accounts, Remote Control, Mail Console, Network Map, Imaging Bench or Backups). Tickets fixed in a tool are
 ## closed on the Ticket tab with "Done" / "Hold". The Client Wiki tab (W) is open on every ticket: the
 ## client's notes (data owners, procedures); tickets with t.wiki need something from it.
 ## Ask a Senior (H, or the button under the answers): each press reveals the next of the step's three
@@ -30,6 +30,7 @@ const Remote := preload("res://scripts/remote.gd")
 const Mail := preload("res://scripts/mail.gd")
 const NetMap := preload("res://scripts/netmap.gd")
 const Bench := preload("res://scripts/bench.gd")
+const Backup := preload("res://scripts/backup.gd")
 const Wiki := preload("res://scripts/wiki.gd")
 const Messages := preload("res://scripts/messages.gd")
 const Kit := preload("res://scripts/kit.gd")
@@ -55,7 +56,7 @@ const HOLD_WAIT := [70.0, 110.0]       # seconds a held ticket waits for its app
 # prompt stays shut) until you call them back on the Messages tab.
 # Share of each kind that rings for you. The caller who "is on the phone" always rings; for the
 # others ("Call notes") the rest were taken and written up by a colleague.
-const CALL_KINDS := {"lockout": 1.0, "bitlocker": 1.0, "network": 1.0, "mfa": 0.55, "printer": 0.55, "driver": 0.55, "disk": 0.55, "missing": 0.55}
+const CALL_KINDS := {"lockout": 1.0, "bitlocker": 1.0, "network": 1.0, "mfa": 0.55, "printer": 0.55, "driver": 0.55, "disk": 0.55, "missing": 0.55, "restore": 0.55}
 const RING_SECONDS := 12.0             # then it goes to voicemail
 const RING_EVERY := 2.2                # seconds between rings
 const REP_MISSED := 3.0
@@ -67,6 +68,7 @@ const VM_GIST := {
 	"network": "Nothing's working here, I think it's the internet.",
 	"driver": "My new scanner won't work.",
 	"disk": "My computer keeps saying it's running out of space.",
+	"restore": "Something's happened to a file on the server.",
 	"missing": "I'm waiting on an important email and it still hasn't come.",
 	"metoo": "I think the internet's down, nothing will load.",
 }
@@ -84,6 +86,7 @@ const TOOL_ABOUT := {
 	"mail": "Mail Console: the client's message trace, quarantine and block list. Nothing on this ticket needs it.",
 	"net": "Network Map: the client's ISP link, firewall, servers, switch and printers. Nothing on this ticket needs it.",
 	"bench": "Imaging Bench: the laptops on our bench for this client, set up with Autopilot. Nothing on this ticket needs it.",
+	"backup": "Backups: the client's file server, backed up twice a day. Nothing on this ticket needs a restore.",
 	"msgs": "Messages: chat with the caller. Everything they've told us is already on the Ticket tab, so there's nothing to ask on this ticket.",
 }
 ## Commands offered as tap-to-run buttons under the prompt on touchscreens.
@@ -206,6 +209,7 @@ var _remote: Node              # scripts/remote.gd, the Remote Control tab
 var _mail: Node                # scripts/mail.gd, the Mail Console tab
 var _net: Node                 # scripts/netmap.gd, the Network Map tab
 var _bench: Node               # scripts/bench.gd, the Imaging Bench tab
+var _backup: Node              # scripts/backup.gd, the Backups tab
 var _wiki: Node                # scripts/wiki.gd, the Client Wiki tab (read-only, every ticket)
 var _wiki_ticket := -1         # the ticket the wiki was last opened for
 var _msgs: Node                # scripts/messages.gd, the Messages tab (tickets with t.chat)
@@ -386,6 +390,10 @@ func answer(i: int) -> void:
 			problems = NetMap.check(current.net, held)
 		elif current.has("bench"):
 			problems = Bench.check(current.bench, held)
+		elif current.has("bk"):
+			if not Messages.check(current.chat).is_empty():
+				current.bk.erase("blind")  # never asked at all: Messages.check says so below
+			problems = Backup.check(current.bk, held)
 		else:
 			problems = Mail.check(current.mail, held)
 		if current.has("chat") and (problems.is_empty() or not held):  # questions the outcome depended on (Messages tab)
@@ -473,12 +481,14 @@ func _tool_for(t: Dictionary) -> String:
 		return "net"
 	if t.has("bench"):
 		return "bench"
+	if t.has("bk"):
+		return "backup"
 	return "remote" if t.has("rc") else ("mail" if t.has("mail") else "accounts")
 
 
 ## Is this ticket worked in a Toolbox tool and closed with Done / Hold?
 func _uses_tool(t: Dictionary) -> bool:
-	return t.has("acct") or t.has("rc") or t.has("mail") or t.has("net") or t.has("bench")
+	return t.has("acct") or t.has("rc") or t.has("mail") or t.has("net") or t.has("bench") or t.has("bk")
 
 
 ## Switch the work area to a tab: the ticket itself, or one of the Toolbox tools.
@@ -502,13 +512,14 @@ func show_tab(name: String) -> void:
 	var chat: bool = current.has("chat")
 	_tab_btns.msgs.text = ("Messages  ●" if chat and name != "msgs" else "Messages") + ("" if _touch else "  (C)")
 	_tab_btns.wiki.text = ("Client Wiki  ●" if need_wiki and name != "wiki" else "Client Wiki") + ("" if _touch else "  (W)")
-	for k in [["accounts", "Accounts"], ["remote", "Remote Control"], ["mail", "Mail Console"], ["net", "Network Map"], ["bench", "Imaging Bench"]]:
+	for k in [["accounts", "Accounts"], ["remote", "Remote Control"], ["mail", "Mail Console"], ["net", "Network Map"], ["bench", "Imaging Bench"], ["backup", "Backups"]]:
 		_tab_btns[k[0]].text = ("%s  ●" % k[1] if tool == k[0] and name != k[0] else k[1]) + ("  (T)" if tool == k[0] and not _touch else "")
 	_accounts.visible = name == "accounts" and tool == "accounts"
 	_remote.visible = name == "remote" and tool == "remote"
 	_mail.visible = name == "mail" and tool == "mail"
 	_net.visible = name == "net" and tool == "net"
 	_bench.visible = name == "bench" and tool == "bench"
+	_backup.visible = name == "backup" and tool == "backup"
 	_wiki.visible = name == "wiki" and not current.is_empty()
 	_msgs.visible = name == "msgs" and chat
 	var on_tool: bool = tool == name or (name == "wiki" and need_wiki) or (name == "msgs" and chat)  # a tab this ticket is worked in
@@ -538,6 +549,9 @@ func show_tab(name: String) -> void:
 	elif _bench.visible:
 		_bench.touch = _touch
 		_bench.open(current.bench, current.client, not _answered)
+	elif _backup.visible:
+		_backup.touch = _touch
+		_backup.open(current.bk, current.client, not _answered)
 
 
 ## Day 39: what shares the screen with the tool. Without the second monitor, nothing. With it, the whole
@@ -1281,6 +1295,7 @@ func _mark_options(chosen: int) -> void:
 		_mail.set_enabled(false)
 		_net.set_enabled(false)
 		_bench.set_enabled(false)
+		_backup.set_enabled(false)
 		if chosen >= 0:
 			for b in btns:
 				b.disabled = true
@@ -1538,7 +1553,7 @@ func _build() -> void:
 	_tabs.add_theme_constant_override("h_separation", 6)
 	_tabs.add_theme_constant_override("v_separation", 6)
 	dcol.add_child(_tabs)
-	for k in ["ticket", "msgs", "accounts", "remote", "mail", "net", "bench", "wiki"]:
+	for k in ["ticket", "msgs", "accounts", "remote", "mail", "net", "bench", "backup", "wiki"]:
 		var tb := Button.new()
 		tb.focus_mode = Control.FOCUS_NONE
 		tb.custom_minimum_size = Vector2(0, 44 if DisplayServer.is_touchscreen_available() else 34)
@@ -1607,6 +1622,12 @@ func _build() -> void:
 	_bench.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bench.changed.connect(func() -> void: _sfx("type"))
 	tcol.add_child(_bench)
+	_backup = Backup.new()
+	_backup.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_backup.changed.connect(func() -> void:
+		_sfx("type")
+		Backup.note_ask(current.bk, current.chat))
+	tcol.add_child(_backup)
 	_wiki = Wiki.new()
 	_wiki.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_wiki.visible = false

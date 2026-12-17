@@ -37,6 +37,8 @@ func _init() -> void:
 					_follow_chain(g, kind, sh, answers)
 			if t.has("options") and t.has("answer") and t.answer >= 0 and t.answer < t.options.size():
 				answers[t.options[t.answer]] = true
+			if t.has("bk"):
+				answers["bk:%s %s" % [t.bk.goal.case, t.bk.goal.mode]] = true
 			if t.has("acct"):  # Toolbox work: what has to be done in the tool must vary too
 				var gl: Dictionary = t.acct.goal.duplicate()
 				gl.erase("sam")
@@ -155,6 +157,10 @@ func _check(kind: String, t: Dictionary) -> void:
 			_check_mail(kind, t)
 		for x in t.mail.msgs:
 			text += " " + " ".join([x.from_name, x.from_addr, x.reply_to, x.subject, x.auth, x.links, x.attach, x.note, x.get("status", ""), x.get("detail", "")]).to_lower()
+	if t.has("bk"):
+		_check_restore(kind, t)
+		for f in t.bk.files:
+			text += " " + f.name.to_lower()
 	if t.has("bench"):
 		_check_bench(kind, t)
 		for lt in t.bench.laptops:
@@ -1496,3 +1502,113 @@ func _orig_auth(a: Dictionary, sam: String) -> Array:
 		if u.sam == sam:
 			return u.auth.duplicate(true)
 	return []
+
+
+## Toolbox > Backups tickets (Day 40): the goal is the newest good version in a backup that worked, every
+## other restore is caught, and a hold is right only when there's nothing to restore or it isn't theirs.
+func _check_restore(kind: String, t: Dictionary) -> void:
+	var B = load("res://scripts/backup.gd")
+	var b: Dictionary = t.bk
+	var goal: Dictionary = b.goal
+	var f: Dictionary = B.file_in(b, goal.file)
+	if f.is_empty() or t.options.size() != 2 or t.answer != (1 if goal.hold else 0):
+		_fail(kind, "restore: options must be Done / Hold, answer matching goal.hold")
+		return
+	for i in range(1, f.versions.size()):
+		if f.versions[i].at <= f.versions[i - 1].at:
+			_fail(kind, "restore: versions out of order %s" % str(f.versions))
+		if f.versions[i].kb == f.versions[i - 1].kb:
+			_fail(kind, "restore: two versions the same size")
+	if f.versions[-1].at > 7 * 60 + 59 or f.now != f.versions[-1]:
+		_fail(kind, "restore: the file changes after the shift starts, or isn't at its last version")
+	if not b.points[0].ok and goal.case != "never" and goal.point == b.points[0].at:
+		_fail(kind, "restore: the goal is in a failed backup")
+	var can_change: bool = ("GG_%s_Modify" % b.folder.get_slice("\\", 3)) in t.info.get_slice("Groups:", 1).get_slice("Policy:", 0)
+	if can_change != (goal.case != "denied"):
+		_fail(kind, "restore: the caller's groups don't match the case")
+	if b.files.any(func(x: Dictionary) -> bool: return x.name != goal.file and B.version_at(x, b.points[0].at).is_empty()):
+		_fail(kind, "restore: another file is missing from the newest backup")
+	if not B.check(b.duplicate(true), true).is_empty() if goal.hold else B.check(b.duplicate(true), true).is_empty():
+		_fail(kind, "restore: holding an untouched folder is judged wrongly")
+	if B.check(b.duplicate(true), false).is_empty():
+		_fail(kind, "restore: Done with nothing restored wasn't caught")
+	# Which version is best, worked out again from the evidence: the last save before it went wrong.
+	var bad := 99999
+	if goal.case in ["deleted", "denied"]:
+		bad = f.versions[-1].at
+	elif goal.case == "wiped":
+		for v in f.versions:
+			if v.kb < 30 and bad == 99999:
+				bad = v.at
+	elif goal.case == "saved_over":
+		bad = f.versions[-1].at
+	var right := 0
+	for i in b.points.size():
+		var p: Dictionary = b.points[i]
+		for x in b.files:
+			for mode in ["replace", "beside"]:
+				var c: Dictionary = b.duplicate(true)
+				B.put_back(c, i, x.name, mode)
+				var did: bool = c != b
+				var v: Dictionary = B.version_at(x, p.at)
+				if did == (not p.ok or v.is_empty()):
+					_fail(kind, "restore: restored from a failed backup, or couldn't from a good one")
+				var pass_done: bool = did and B.check(c, false).is_empty()
+				if did and B.check(c, true).is_empty():
+					_fail(kind, "restore: holding after a restore wasn't caught")
+				var want: bool = did and not goal.hold and x.name == goal.file and mode == goal.mode and v.at < bad
+				for q in b.points:  # no newer good version in a backup that worked
+					if want and q.ok and q.at < bad and B.version_at(x, q.at).get("at", -99999) > v.at:
+						want = false
+				if pass_done != want:
+					_fail(kind, "restore: %s %s from %s judged %s (%s)" % [mode, x.name, B.when(p.at), pass_done, str(goal)])
+				right += int(pass_done)
+				if pass_done and mode == "beside":  # an extra copy from another backup with a worse version
+					if b.points[-1].ok and B.version_at(x, b.points[-1].at).at < v.at:
+						B.put_back(c, b.points.size() - 1, x.name, "beside")
+						if B.check(c, false).is_empty():
+							_fail(kind, "restore: a second, older copy wasn't caught")
+				if pass_done and mode == "beside":
+					var oops: Dictionary = b.duplicate(true)  # replaced by mistake, then put right from the newest backup
+					B.put_back(oops, i, x.name, "replace")
+					B.put_back(oops, i, x.name, "beside")
+					if B.check(oops, false).is_empty():
+						_fail(kind, "restore: replacing a file they wanted kept wasn't caught")
+					if b.points[0].ok and B.version_at(x, b.points[0].at) == x.versions[-1]:
+						B.put_back(oops, 0, x.name, "replace")
+						if not B.check(oops, false).is_empty():
+							_fail(kind, "restore: putting the kept file back wasn't accepted")
+					for q in b.points.size():  # the same good version twice
+						if q != i and b.points[q].ok and B.version_at(x, b.points[q].at) == v:
+							var two: Dictionary = c.duplicate(true)
+							B.put_back(two, q, x.name, "beside")
+							if B.check(two, false).is_empty():
+								_fail(kind, "restore: two copies of the same version weren't caught")
+				if pass_done and mode == "replace" and x.now.kb >= 0:
+					var blind: Dictionary = c.duplicate(true)  # asking after replacing it is too late
+					B.note_ask(blind, t.chat)
+					if B.check(blind, false).is_empty():
+						_fail(kind, "restore: replacing it before asking wasn't caught")
+					if b.points[0].ok and B.version_at(x, b.points[0].at) == x.versions[-1]:
+						B.put_back(blind, 0, x.name, "replace")  # put back, then ask, then replace: fine
+						B.note_ask(blind, t.chat)
+						var heard: Dictionary = t.chat.duplicate(true)
+						for q in heard.asks:
+							q.heard = true
+						B.put_back(blind, i, x.name, "replace")
+						B.note_ask(blind, heard)
+						if not B.check(blind, false).is_empty():
+							_fail(kind, "restore: an early replace that was put back still counted")
+				if pass_done and mode == "replace":
+					var again: Dictionary = b.duplicate(true)  # a wrong one first, then the right one, is right in the end
+					B.put_back(again, b.points.size() - 1, x.name, "replace")
+					B.put_back(again, i, x.name, "replace")
+					if not B.check(again, false).is_empty():
+						_fail(kind, "restore: replacing it again with the right one wasn't accepted")
+					B.put_back(c, i, x.name, "beside")
+					if B.check(c, false).is_empty():
+						_fail(kind, "restore: an extra copy wasn't caught")
+	if (right == 0) != goal.hold:
+		_fail(kind, "restore: %d ways to get it right (hold: %s)" % [right, goal.hold])
+	if goal.case in ["wiped", "saved_over"] and not t.chat.asks.any(func(a: Dictionary) -> bool: return a.need and "that's there now" in a.q):
+		_fail(kind, "restore: replace or keep must come from the caller")

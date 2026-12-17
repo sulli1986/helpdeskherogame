@@ -1,20 +1,20 @@
 {
- "day": 39,
+ "day": 40,
  "lines": [
   {
-   "text": "Your helpdesk pay finally buys something."
+   "text": "Someone's spreadsheet is empty. And so is last night's backup!"
   },
   {
-   "text": "Get a second monitor, or take a course.",
-   "at": 3.4
+   "text": "First, ask what to do with the one that's there now.",
+   "at": 5.2
   },
   {
-   "text": "Now the ticket stays on screen while you work in your tools.",
-   "at": 11.0
+   "text": "Backups copy bad files too. Keep going back until it's whole.",
+   "at": 9.8
   },
   {
-   "text": "And courses pay more on every ticket they cover.",
-   "at": 19.8
+   "text": "There it is. Put it back, and you've saved their budget.",
+   "at": 15.4
   }
  ]
 }

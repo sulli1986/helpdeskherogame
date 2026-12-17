@@ -55,20 +55,60 @@ func start(m: Node) -> void:
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# Day 39: spend your pay: buy the second monitor and the Identity course, then work a lockout with the
-		# ticket pinned above Accounts, the senior's first hint free and the course's extra pay on the result.
-		[0.0, func() -> void:
-			_show_menu()
-			main.shop.offset_top = 240.0
-			main.shop.offset_bottom = -180.0
-			main.show_shop()],
-		[1.6, func() -> void: main.shop.press("monitor")],
-		[2.5, func() -> void: main.shop.press("monitor")],
-		[4.2, func() -> void: main.shop.press("identity")],
-		[5.1, func() -> void: main.shop.press("identity")],
-		[7.0, _start_kit_shift],
+		# Day 40: get a file back. A caller's spreadsheet is empty: ask what to do with the one there now, see
+		# that the newest backups copied the empty one too, go back to the one before, and replace it.
+		[0.0, _start_restore_shift],
+		[1.0, func() -> void:
+			_auto = true
+			_step_t = 0.4],
 		[END_AT, func() -> void: get_tree().quit()],
 	]
+
+
+## Day 40: a shift that opens on an emptied spreadsheet on the file server.
+func _start_restore_shift() -> void:
+	main.title.visible = false
+	main.summary.visible = false
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about one ticket
+	desk.calls_on = false
+	desk.gen_demo = {"restore_case": "wiped", "restore_dept": "Finance", "restore_day": 1, "restore_fails": 0, "restore_mode": "replace"}
+	desk.first_kind = "restore"
+	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
+	desk.start(SEED)
+	desk.elapsed = 150.0
+	desk.solved = 3
+	desk.correct = 3
+	desk.cash = 760
+
+
+## Day 40: ask what the outcome depends on, then compare FS01 now with each backup, newest first, until the
+## right one, restore it the way the caller asked, and close it. A hold restores nothing.
+func _plan_restore(t: Dictionary) -> void:
+	var bu: Node = desk._backup
+	var msgs: Node = desk._msgs
+	var goal: Dictionary = t.bk.goal
+	_plan = []
+	if not goal.hold:
+		_plan.append([desk.show_tab.bind("msgs"), 0.5])
+		for i in t.chat.asks.size():
+			if t.chat.asks[i].need or i == 0:
+				_plan.append([msgs.ask.bind(i), preload("res://scripts/messages.gd").REPLY_DELAY + 1.3])
+	_plan.append_array([[desk.show_tab.bind("backup"), 0.1], [_scroll_to.bind(bu), 2.0]])
+	for i in t.bk.points.size():
+		if not t.bk.points[i].ok:
+			continue
+		_plan.append([bu.show_point.bind(i), 0.1 if t.bk.points[i].at == goal.point else 2.1])
+		if goal.hold and i >= 2:
+			break
+		if t.bk.points[i].at == goal.point:
+			_plan.append_array([
+				[bu.pick.bind(goal.file), 0.1],
+				[func() -> void: _scroll_to(bu.files_head if bu.files_head else bu), 2.4],
+				[bu.restore.bind(goal.mode), 0.1],
+				[_scroll_to_end, 2.2],
+			])
+			break
+	_plan.append([desk.answer.bind(1 if goal.hold else 0), RESULT_TIME + 9.0])
 
 
 ## Day 39: a shift with the new kit, opening on a verified caller's lockout.
@@ -465,6 +505,10 @@ func _process(delta: float) -> void:
 	elif desk.current.has("bench") and not desk.current.get("demo_planned", false):
 		desk.current.demo_planned = true
 		_plan_bench(desk.current)
+		_step_t = 0.2
+	elif desk.current.has("bk") and not desk.current.get("demo_planned", false):
+		desk.current.demo_planned = true
+		_plan_restore(desk.current)
 		_step_t = 0.2
 	elif desk.current.has("mail") and not desk.current.get("demo_planned", false):
 		desk.current.demo_planned = true
