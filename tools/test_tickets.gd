@@ -1526,6 +1526,12 @@ func _check_restore(kind: String, t: Dictionary) -> void:
 	var can_change: bool = ("GG_%s_Modify" % b.folder.get_slice("\\", 3)) in t.info.get_slice("Groups:", 1).get_slice("Policy:", 0)
 	if can_change != (goal.case != "denied"):
 		_fail(kind, "restore: the caller's groups don't match the case")
+	if t.get("follow", false):  # Day 41: back from hold, asked for in the PSA by the owner or deputy, or by someone else
+		var dept: String = b.folder.get_slice("\\", 3)
+		var own: Dictionary = load("res://scripts/tickets.gd").wiki_page(t.client).owners[dept]
+		var who: String = t.info.get_slice("Asked by:", 1).strip_edges().get_slice(",", 0)
+		if (who in [own.owner, own.deputy]) == goal.hold or t.chat.with != who or (goal.case == "deleted") == goal.hold:
+			_fail(kind, "restore follow-up: who asked (%s) doesn't match the hold" % who)
 	if b.files.any(func(x: Dictionary) -> bool: return x.name != goal.file and B.version_at(x, b.points[0].at).is_empty()):
 		_fail(kind, "restore: another file is missing from the newest backup")
 	if not B.check(b.duplicate(true), true).is_empty() if goal.hold else B.check(b.duplicate(true), true).is_empty():
@@ -1584,6 +1590,18 @@ func _check_restore(kind: String, t: Dictionary) -> void:
 							B.put_back(two, q, x.name, "beside")
 							if B.check(two, false).is_empty():
 								_fail(kind, "restore: two copies of the same version weren't caught")
+				if pass_done and t.chat.asks.any(func(a: Dictionary) -> bool: return a.get("id", "") == "purpose"):  # Day 41
+					var early: Dictionary = c.duplicate(true)  # put back before the owner said nobody removed it on purpose
+					B.note_ask(early, t.chat)
+					if B.check(early, false).is_empty():
+						_fail(kind, "restore: putting it back before asking about purpose wasn't caught")
+					var told: Dictionary = t.chat.duplicate(true)
+					for q in told.asks:
+						q.heard = true
+					var late: Dictionary = c.duplicate(true)
+					B.note_ask(late, told)
+					if not B.check(late, false).is_empty():
+						_fail(kind, "restore: putting it back after asking was judged wrong")
 				if pass_done and mode == "replace" and x.now.kb >= 0:
 					var blind: Dictionary = c.duplicate(true)  # asking after replacing it is too late
 					B.note_ask(blind, t.chat)

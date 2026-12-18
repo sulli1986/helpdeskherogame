@@ -171,6 +171,8 @@ static func check(b: Dictionary, held: bool) -> Array:
 	if held:
 		out.push_front(("You'd already restored it, so this wasn't waiting on anything: close it as Done" if touched else goal.held_msg))
 		return out
+	if b.get("early", false):
+		out.append("Put it back before asking whether anyone had removed it on purpose. Ask first: once it's back, someone may already be using it")
 	if goal.mode == "replace" and b.get("blind", false):
 		out.append("Replaced the file before %s told you whether to keep the one there now. Ask first: afterwards is too late" % goal.first)
 	if not touched:
@@ -202,6 +204,9 @@ static func note_ask(b: Dictionary, chat: Dictionary) -> void:
 		b.erase("blind")
 	elif f.put > 0 and not b.has("blind"):
 		b.blind = chat.asks.any(func(a: Dictionary) -> bool: return a.get("id", "") == "keep" and not a.get("heard", false))
+	# Day 41: put back before the data's owner said nobody had removed it on purpose
+	if (f.put > 0 or b.copies.any(func(c: Dictionary) -> bool: return c.of == f.name)) and not b.has("early"):
+		b.early = chat.asks.any(func(a: Dictionary) -> bool: return a.get("id", "") == "purpose" and not a.get("heard", false))
 
 
 ## Is this restored version the right one?

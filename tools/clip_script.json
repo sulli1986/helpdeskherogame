@@ -1,20 +1,20 @@
 {
- "day": 40,
+ "day": 41,
  "lines": [
   {
-   "text": "Someone's spreadsheet is empty. And so is last night's backup!"
+   "text": "Someone wants another team's file back. Not so fast!"
   },
   {
-   "text": "First, ask what to do with the one that's there now.",
-   "at": 5.2
+   "text": "Check the Client Wiki. They can't ask for it, so hold.",
+   "at": 2.0
   },
   {
-   "text": "Backups copy bad files too. Keep going back until it's whole.",
-   "at": 9.8
+   "text": "Now the data's owner asks. Was it deleted on purpose? No.",
+   "at": 7.6
   },
   {
-   "text": "There it is. Put it back, and you've saved their budget.",
-   "at": 15.4
+   "text": "The newest backup failed, so put back the one before.",
+   "at": 15.6
   }
  ]
 }

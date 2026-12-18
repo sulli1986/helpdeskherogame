@@ -1405,7 +1405,7 @@ static func wiki_page(client: String) -> Dictionary:
 			"Lost or stolen phone: verify on their desk phone first. A company phone (Corporate in Intune) gets a Wipe; the user's own phone (Personal) gets a Retire, which removes only our apps and data. Revoke their sessions and remove the Authenticator that was on it. If that was their Authenticator and they have the new phone in hand, issue a Temporary Access Pass so they can set it up straight away; never before the phone is there. Tell them to ask their carrier to block the SIM.",
 			"Leavers: only the Managing Director or the HR Manager can ask us to close a staff account, in the PSA. Do it once their last day is over (straight away if they're being let go): block sign-in, sign them out everywhere, convert the mailbox to a shared mailbox, give whoever the requester names Full Access, then remove the licence. Never delete the account: the shared mailbox lives on it.",
 			"Low disk space: get C: to at least 20 GB free. Windows' own temporary files are safe to remove, and so is OneDrive's Free up space (the files stay in the cloud). Downloads and the Recycle Bin are the user's own files: ask them first. Never delete someone's work to hit the number: if that isn't enough, hold and raise a bigger drive with the client.",
-			"Lost or damaged files: FS01's shares are backed up at 06:00 and 18:00 every day. Anyone who can change a folder's files can ask us to restore one there; for anyone else, that data's owner or deputy (below) has to ask, in the PSA. Never replace a file without asking what's in the one there now. Staff PCs aren't backed up.",
+			"Lost or damaged files: FS01's shares are backed up at 06:00 and 18:00 every day. Anyone who can change a folder's files can ask us to restore one there; for anyone else, that data's owner or deputy (below) has to ask, in the PSA; check with them that nobody removed it on purpose before you put it back. Never replace a file without asking what's in the one there now. Staff PCs aren't backed up.",
 			"Supplier bank details: never change them because of an email. The client's accounts team confirms by phoning the supplier on the number already in their accounting system.",
 		],
 	}
@@ -3167,8 +3167,7 @@ func _make_restore(c: Dictionary) -> Dictionary:
 		# The newest one or two backups from before it went wrong may have failed.
 		var fails := 0
 		var f_roll := rng.randf()
-		if case != "denied":
-			fails = demo.get("restore_fails", 0 if f_roll < 0.4 else (1 if f_roll < 0.7 else 2))
+		fails = demo.get("restore_fails", 0 if f_roll < 0.4 else (1 if f_roll < 0.7 else 2))
 		for p in points:
 			if fails > 0 and p.at < bad_at:
 				p.ok = false
@@ -3317,7 +3316,7 @@ func _make_restore(c: Dictionary) -> Dictionary:
 		ask_first = "On the Messages tab, ask %s when they saved over it" % c.first
 	if case in ["wiped", "saved_over"]:
 		ask_first += " and what to do with the one that's there now"
-	return {
+	var out := {
 		"priority": 2 if rng.randf() < 0.3 else 3,
 		"subject": {"wiped": "My spreadsheet is empty", "saved_over": "Saved over a file by mistake"}.get(case, "File missing from the %s share" % dept),
 		"body": "%s: \"%s\"" % [c.user, body],
@@ -3339,6 +3338,110 @@ func _make_restore(c: Dictionary) -> Dictionary:
 		],
 		"explain": explain,
 	}
+	if case == "denied":  # held right: someone asks for it in the PSA and it comes back (Day 41)
+		out.fu = {"kind": "restore", "c": c.duplicate(), "dept": dept, "bk": bk.duplicate(true), "again": false,
+			"waiting": "the %s data's owner or deputy to ask for it" % dept}
+	return out
+
+
+## Back from hold (Day 41): a file the caller couldn't ask for. Now someone has asked for it in the PSA.
+## The data's owner or deputy (Client Wiki): ask whether anyone removed it on purpose, then put it back from
+## the newest backup that has it. Anyone else (another department's owner or deputy, who can't change that
+## folder either): restore nothing and hold again; then the owner or deputy asks (never a third time).
+func _follow_restore(f: Dictionary) -> Dictionary:
+	var Bk := preload("res://scripts/backup.gd")
+	var c: Dictionary = f.c
+	var dept: String = f.dept
+	var wiki := wiki_page(c.client)
+	var own: Dictionary = wiki.owners[dept]
+	var about: Dictionary = RESTORE_FILES[dept]
+	var bk: Dictionary = f.bk.duplicate(true)
+	var goal: Dictionary = bk.goal
+	var name: String = goal.file
+	var folder: String = bk.folder
+	var file := Bk.file_in(bk, name)
+	var gone_at: int = file.versions[-1].at
+	var good: Array = file.versions.filter(func(v: Dictionary) -> bool: return v.kb >= 0 and v.at < gone_at)
+	var last_good: Dictionary = good[-1]
+	var wrong: bool = not f.again and demo.get("restore_wrong", rng.randf() < 0.3)
+	var their: String = _pick(DEPTS.filter(func(d: String) -> bool: return d != dept)) if wrong else dept
+	var role: String = _pick(["owner", "deputy"]) if wrong else ("owner" if rng.randf() < 0.6 else "deputy")
+	var who: String = wiki.owners[their][role]
+	var title: String = wiki.owners[their][role + "_title"]
+	var who_first: String = who.get_slice(" ", 0)
+	var groups := "GG_Staff, GG_%s_Modify" % their
+
+	var asks: Array = []
+	var body := ""
+	var evidence := ""
+	var explain := ""
+	var do_it := ""
+	if wrong:
+		goal.hold = true
+		goal.case = "denied"
+		goal.hold_why = "%s is the %s data's %s, not the %s data's, and can't change %s either: only %s or %s can ask for it (Client Wiki)" % [
+			who, their, role, dept, folder, own.owner, own.deputy]
+		body = "Can you put %s back in the %s folder, please? %s told me it had gone." % [name, about.folder, c.first]
+		asks.append({"q": "Is it your team's file?", "a": "No, it's the %s team's. %s sits near me, so I said I'd chase it." % [dept, c.first], "need": false})
+		asks.append({"q": "Did anyone move or archive it on purpose?", "a": "I've no idea, it isn't my team's folder. You'd have to ask the %s team." % dept, "need": false})
+		evidence = "%s is the %s on the Client Wiki: the %s data's %s. The %s data's owner is %s and the deputy is %s. %s is in %s, so can't change %s either." % [
+			who, title, their, role, dept, own.owner, own.deputy, who_first, groups, folder]
+		do_it = "Restore nothing and press Hold again: %s or %s has to ask for it in the PSA." % [own.owner, own.deputy]
+		explain = evidence + " Being another team's data owner or deputy doesn't make it theirs to ask for: the client's rule names that data's own owner or deputy only. Hold again and wait for one of them; the file is safe in the backups meanwhile."
+	else:
+		goal.hold = false
+		goal.case = "deleted"
+		goal.mode = "replace"
+		goal.held_msg = "Held it again, but %s is the %s data's %s on the Client Wiki and asked for it, and %s has a good copy: restore it" % [
+			who, dept, role, Bk.point_name(goal.point)]
+		body = "%s here. Please put %s back in %s for %s." % [who, name, folder, c.first]
+		asks.append({"id": "purpose", "q": "Did anyone in your team move or archive it on purpose?", "a": "No, I've checked with the team: nobody did, and %s. Put it back where it was, please, under the same name." % about.link, "need": true,
+			"missing": "You never asked %s whether anyone had removed it on purpose. Files are sometimes moved or archived for a reason, so check with the owner before bringing one back" % who_first})
+		asks.append({"q": "When was it last right?", "a": "It was last saved %s, and it was fine then." % _said(last_good.at), "need": false})
+		var points: Array = bk.points
+		var failed: Array = points.filter(func(p: Dictionary) -> bool: return not p.ok).map(func(p: Dictionary) -> String: return Bk.when(p.at))
+		var fail_line := "" if failed.is_empty() else "Failed backup%s: %s. " % ["" if failed.size() == 1 else "s", " and ".join(failed)]
+		var bad_line := "It was deleted %s, so it isn't in the backups since then. " % Bk.when(gone_at) if gone_at < points[0].at else ""
+		var best := Bk.version_at(file, goal.point)
+		evidence = "%s%sThe newest good one is in %s: %d KB, modified %s." % [bad_line, fail_line, Bk.point_name(goal.point), best.kb, Bk.when(best.at)]
+		do_it = "On the Messages tab (C), ask %s whether anyone removed it on purpose. Then open %s, pick %s and put it back where it was. Then press Done." % [who_first, Bk.point_name(goal.point), name]
+		explain = "Holding it was right: %s couldn't ask for it. %s is the %s data's %s on the Client Wiki, so this request counts, and nobody in the team removed it on purpose. %s Putting it back where it was keeps its name, so links to it work again. " % [
+			c.first, who, dept, role, evidence]
+		if best.at != last_good.at:
+			var lost: Array = good.filter(func(v: Dictionary) -> bool: return v.at > best.at).map(func(v: Dictionary) -> String: return Bk.when(v.at))
+			explain += "It's not quite the last save: the changes saved %s aren't in any backup that worked, so tell %s they'll need redoing." % [_list(lost), who_first]
+		else:
+			explain += "That's the last save, so nothing is lost."
+		if not failed.is_empty():
+			explain += " Log the failed backup%s too, so someone fixes the cause." % ("" if failed.size() == 1 else "s")
+	var chat := {"with": who, "about": "Chat with %s about the file." % who, "log": [{"me": false, "text": body}], "asks": asks, "typing": false}
+	var out := {
+		"priority": 3,
+		"subject": "Put %s back (asked in the PSA)" % name,
+		"body": "Back from hold: %s, the %s, has asked in the PSA for %s to be put back in %s. %s rang about it first." % [who, title, name, folder, c.user],
+		"info_title": "Request",
+		"info": "File:      %s\nFolder:    %s\nAccess:    GG_%s_Read: open files\n           GG_%s_Modify: change and delete too\nRang:      %s (held: couldn't ask for it)\nAsked by:  %s, %s, in the PSA\nGroups:    %s\nPolicy:    restore for anyone who can change the\n           folder's files. Anyone else: the data's\n           owner or deputy asks (Client Wiki)" % [
+			name, folder, dept, dept, c.user, who, title, groups],
+		"bk": bk,
+		"chat": chat,
+		"wiki": true,
+		"question": "Check who asked on the Client Wiki (W), ask them about it (C), then restore it in Backups (T) or hold",
+		"options": [
+			"Done: I've restored it in Backups",
+			"Hold: restore nothing. There's no copy, or it isn't theirs to ask for",
+		],
+		"answer": 1 if wrong else 0,
+		"hints": [
+			"Open the Client Wiki tab: is %s the %s data's owner or deputy? Compare their groups with who can change %s." % [who, dept, folder],
+			evidence,
+			do_it,
+		],
+		"explain": explain,
+	}
+	if wrong:
+		out.fu = {"kind": "restore", "c": c.duplicate(), "dept": dept, "bk": f.bk.duplicate(true), "again": true,
+			"waiting": "the %s data's owner or deputy to ask for it" % dept}
+	return out
 
 
 ## ["a", "b", "c"] -> "a, b and c"

@@ -393,6 +393,7 @@ func answer(i: int) -> void:
 		elif current.has("bk"):
 			if not Messages.check(current.chat).is_empty():
 				current.bk.erase("blind")  # never asked at all: Messages.check says so below
+				current.bk.erase("early")
 			problems = Backup.check(current.bk, held)
 		else:
 			problems = Mail.check(current.mail, held)

@@ -1,5 +1,10 @@
 # Changelog
 
+## Day 41 — 2026-12-19
+- The file comes back: when you hold a restore because the caller can't ask for that folder, it now returns to your queue once someone asks for it in the PSA
+- Check who asked on the Client Wiki first. That team's data owner or deputy counts; another department's owner or deputy doesn't, however senior, so hold it again
+- When it counts, ask them on the Messages tab whether anyone removed it on purpose before you put it back from the newest backup that has it. Try it with Practise a ticket (P): holds come straight back
+
 ## Day 40 — 2026-12-18
 - Get my file back: a new Backups tab, and a new ticket to use it on. A caller's file has been deleted, emptied or saved over, and you bring it back from the client's file server backups
 - The newest backup isn't always the right one: it copies a bad file just as happily as a good one, and some backups fail. Compare each file's size and modified time, and go back only as far as you need to

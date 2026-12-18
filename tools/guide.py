@@ -468,9 +468,14 @@ SECTIONS = [
             "Before restoring over a file, ask what's in the one that's there now. Someone may have kept working in "
             "it, and then a copy beside it is the safe choice. If other files link to it by name, the good version "
             "has to go back under the same name in the same place.",
+            "Who may ask matters too. Someone who can change a folder's files could have changed or deleted that "
+            "file themselves, so restoring it for them gives them nothing new. For anyone else, the data's owner "
+            "decides: the file may have been removed on purpose, and an old copy can hold things the caller was never "
+            "meant to see. When the owner does ask, check nobody removed it on purpose before bringing it back.",
         ],
         "game": [
             "Compare the caller's groups with the folder's access. They need Modify on that folder; otherwise the data's owner or deputy (Client Wiki) has to ask, so restore nothing and hold.",
+            "Held because the caller couldn't ask? It comes back when someone asks in the PSA. Check them on the Client Wiki: the data's own owner or deputy counts, another team's owner or deputy doesn't (hold again). If it counts, ask them on Messages whether anyone removed it on purpose, then put it back (asking afterwards counts against you).",
             "On Messages, ask when it went wrong or was last right, and what to do with the one that's there now.",
             "On the Backups tab, open On FS01 now, then each backup, and compare the file's size and modified time. Use the newest good version. Some backups failed, so it may be in an older one.",
             "Pick the file, then put it back, replace the one there now, or restore a copy beside it, as the caller asked. Then press Done.",
@@ -479,6 +484,7 @@ SECTIONS = [
         "avoid": [
             "Restoring the newest backup without looking: it may hold the same empty or wrong file.",
             "Going back further than you need to, which throws away good work.",
+            "Restoring because another department's owner or deputy asked, however senior: only that data's own owner or deputy can ask.",
             "Replacing a file someone has kept working in, or leaving a copy under another name when it's needed in place.",
         ],
     },

@@ -26,6 +26,7 @@ var _wrong_done := false
 var _typing: Array = []     # commands still to type into a network ticket's terminal
 var _typed := ""
 var _plan: Array = []       # Day 9: Toolbox > Accounts moves still to make, each [callable, pause]
+var _day41 := false        # Day 41 clip: the Client Wiki before each restore, and a quick hold
 var _senior := false        # Day 17 clip: ask the senior for every hint on the first ticket (off since Day 18)
 
 
@@ -55,9 +56,9 @@ func start(m: Node) -> void:
 	main._ach_panel.offset_bottom = -180.0
 
 	_timeline = [
-		# Day 40: get a file back. A caller's spreadsheet is empty: ask what to do with the one there now, see
-		# that the newest backups copied the empty one too, go back to the one before, and replace it.
-		[0.0, _start_restore_shift],
+		# Day 41: the file comes back from hold. A caller can't ask for another team's file: check the
+		# Client Wiki and hold. The data's owner asks in the PSA: ask if it went on purpose, put it back.
+		[0.0, _start_restore_back_shift],
 		[1.0, func() -> void:
 			_auto = true
 			_step_t = 0.4],
@@ -81,6 +82,24 @@ func _start_restore_shift() -> void:
 	desk.cash = 760
 
 
+## Day 41: a shift that opens on a file the caller can't ask for; held, it comes back almost at once.
+func _start_restore_back_shift() -> void:
+	main.title.visible = false
+	main.summary.visible = false
+	desk.spawn_scale = 0.01  # no other arrivals: the clip is about one ticket
+	desk.calls_on = false
+	desk.gen_demo = {"restore_case": "denied", "restore_dept": "Finance", "restore_day": 0, "restore_fails": 1, "restore_wrong": false, "restore_read": false}
+	desk.first_kind = "restore"
+	desk.follow_scale = 100.0
+	desk.pay_mult = preload("res://scripts/career.gd").pay_mult(int(main.career.rank))
+	_day41 = true
+	desk.start(SEED)
+	desk.elapsed = 150.0
+	desk.solved = 3
+	desk.correct = 3
+	desk.cash = 760
+
+
 ## Day 40: ask what the outcome depends on, then compare FS01 now with each backup, newest first, until the
 ## right one, restore it the way the caller asked, and close it. A hold restores nothing.
 func _plan_restore(t: Dictionary) -> void:
@@ -88,6 +107,11 @@ func _plan_restore(t: Dictionary) -> void:
 	var msgs: Node = desk._msgs
 	var goal: Dictionary = t.bk.goal
 	_plan = []
+	if _day41:  # Day 41: who's asking? The Client Wiki first, then hold, or carry on below
+		_plan.append([desk.show_tab.bind("wiki"), 2.2])
+		if goal.hold:
+			_plan.append([desk.answer.bind(1), 3.2])
+			return
 	if not goal.hold:
 		_plan.append([desk.show_tab.bind("msgs"), 0.5])
 		for i in t.chat.asks.size():
